@@ -25,7 +25,9 @@
   --text:#ededed;
   --text-2:#a1a1a6;
   --text-3:#85858b;
-  --wave:rgba(237,237,237,.26);
+  --wave:rgba(140,195,255,1);
+  --wave-pk:rgba(90,160,255,.45);
+  --wave-mid:rgba(255,255,255,.07);
   --menu:rgba(30,30,32,.97);
   --shadow:none;
   --seg-pill:#3a3a3d;

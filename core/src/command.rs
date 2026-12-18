@@ -212,7 +212,8 @@ pub fn video_filters(info: &MediaInfo, p: &Preset, enc: &Encoder, preview: Optio
             f.push(if p.aspect_mode == "pad" { format!("pad={fw}:{fh}:(ow-iw)/2:(oh-ih)/2:color=black") } else { format!("crop={fw}:{fh}") });
         }
         // Prévia: diminui logo no começo (o tone mapping fica leve) e não mexe no frame rate.
-        f.push(format!("scale=w={max}:h={max}:force_original_aspect_ratio=decrease:flags=bilinear"));
+        // Lados pares: o zscale do HDR recusa imagem 4:2:0 com lado ímpar (o play descartava todo quadro).
+        f.push(format!("scale=w={max}:h={max}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=bilinear"));
         if out && p.hdr_to_sdr && !v.hdr.is_empty() { f.extend(hdr_chain(v)); }
         f.push("format=yuvj420p".into());
         return f;

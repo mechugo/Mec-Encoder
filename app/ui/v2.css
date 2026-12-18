@@ -594,7 +594,7 @@
 :root:not(.cutter-open) .pv-stat,.stage.playing .pv-stat{display:none}
 .stage.playing #frame .pv-vid{opacity:1}
 .frame.audio-card .pv-vid{display:none}
-.stage.playing.buffering #frame .pv-spin{opacity:1;transition-delay:.15s}
+.stage.playing.buffering #frame .pv-spin{opacity:1;transition-delay:.4s}
 .stage.playing #frame .pv-spin{z-index:2}
 
 /* quanto do trecho já tocou e quanto ele dura */

@@ -144,6 +144,26 @@ static void src_close(Src *s) {
     av_buffer_unref(&s->hwdev);
 }
 
+/* A placa preparada uma vez só e reaproveitada em todo play: criar o dispositivo custava ~0,2 s a cada
+   clique na linha do tempo. Devolve uma referência nova (src_close solta a dela). */
+static AVBufferRef *hw_cache[2];
+static volatile long hw_lock = 0;
+static AVBufferRef *hw_device(int slot, enum AVHWDeviceType type) {
+#ifdef _WIN32
+    while (InterlockedCompareExchange(&hw_lock, 1, 0)) Sleep(0);
+#else
+    while (__sync_lock_test_and_set(&hw_lock, 1)) ;
+#endif
+    if (!hw_cache[slot] && av_hwdevice_ctx_create(&hw_cache[slot], type, NULL, NULL, 0) < 0) hw_cache[slot] = NULL;
+    AVBufferRef *r = hw_cache[slot] ? av_buffer_ref(hw_cache[slot]) : NULL;
+#ifdef _WIN32
+    InterlockedExchange(&hw_lock, 0);
+#else
+    __sync_lock_release(&hw_lock);
+#endif
+    return r;
+}
+
 static int src_open(Src *s, const char *path, int hw, int want_audio) {
     memset(s, 0, sizeof *s);
     s->vs = s->as = -1; s->hwfmt = AV_PIX_FMT_NONE;
@@ -176,7 +196,7 @@ static int src_open(Src *s, const char *path, int hw, int want_audio) {
                     const AVCodecHWConfig *cfg = avcodec_get_hw_config(c, i);
                     if (!cfg) break;
                     if ((cfg->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && cfg->device_type == type) {
-                        if (av_hwdevice_ctx_create(&s->hwdev, type, NULL, NULL, 0) >= 0) { s->hwfmt = cfg->pix_fmt; s->vdec->hw_device_ctx = av_buffer_ref(s->hwdev); }
+                        if ((s->hwdev = hw_device(n, type))) { s->hwfmt = cfg->pix_fmt; s->vdec->hw_device_ctx = av_buffer_ref(s->hwdev); }
                         break;
                     }
                 }
@@ -281,9 +301,20 @@ typedef struct {
     int first_part;
     uint8_t *buf; size_t cap;
     int fail;
+    int vsent, notes;      /* quadros de imagem enviados no trecho; avisos escritos (máx. 8 por play) */
 } Job;
 
 static int alive(Job *j) { return !j->fail && play_gen == j->gen; }
+
+/* Aviso no stderr (o app guarda em engine.log): por que um quadro de imagem não foi para a tela. */
+static void note(Job *j, const char *what, int err, double t) {
+    if (j->notes >= 8) return;
+    j->notes++;
+    char e[AV_ERROR_MAX_STRING_SIZE] = "";
+    if (err < 0) av_strerror(err, e, sizeof e);
+    fprintf(stderr, "play: %s (t=%.3f trecho %.3f-%.3f enviados=%d) %s\n", what, t, j->a, j->b, j->vsent, e);
+    fflush(stderr);
+}
 
 static uint8_t *jbuf(Job *j, size_t n) {
     if (n > j->cap) { av_free(j->buf); j->buf = av_malloc(n); j->cap = j->buf ? n : 0; }
@@ -365,15 +396,16 @@ static int on_video(Job *j, AVFrame *f) {
     Src *s = &j->src;
     int64_t ts = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
     double t = vsec(s, ts);
-    if (t >= j->b - s->half) return 1;
+    if (t >= j->b - s->half) { if (!j->vsent) note(j, "1o quadro depois do fim do trecho", 0, t); return 1; }
     if (t < j->a - s->half) return 0;
     AVFrame *sw = av_frame_alloc(), *yuv = av_frame_alloc();
     int r = f->hw_frames_ctx ? av_hwframe_transfer_data(sw, f, 0) : av_frame_ref(sw, f);
+    if (r < 0) note(j, f->hw_frames_ctx ? "copia da placa falhou" : "quadro invalido", r, t);
     if (r >= 0 && f->hw_frames_ctx) av_frame_copy_props(sw, f);
-    if (r >= 0 && (!s->vg || s->vgw != sw->width || s->vgh != sw->height || s->vgf != sw->format)) r = vgraph(s, sw, j->vf);
-    if (r >= 0) r = av_buffersrc_add_frame_flags(s->vsrc, sw, AV_BUFFERSRC_FLAG_KEEP_REF);
-    if (r >= 0) r = av_buffersink_get_frame(s->vsink, yuv);
-    if (r >= 0) send_video(j, yuv, j->obase + (FFMAX(t, j->a) - j->a) / j->rate, t);
+    if (r >= 0 && (!s->vg || s->vgw != sw->width || s->vgh != sw->height || s->vgf != sw->format)) { r = vgraph(s, sw, j->vf); if (r < 0) note(j, "filtro de imagem nao abriu", r, t); }
+    if (r >= 0) { r = av_buffersrc_add_frame_flags(s->vsrc, sw, AV_BUFFERSRC_FLAG_KEEP_REF); if (r < 0) note(j, "filtro recusou o quadro", r, t); }
+    if (r >= 0) { r = av_buffersink_get_frame(s->vsink, yuv); if (r < 0 && r != AVERROR(EAGAIN)) note(j, "filtro nao devolveu o quadro", r, t); }
+    if (r >= 0) { send_video(j, yuv, j->obase + (FFMAX(t, j->a) - j->a) / j->rate, t); j->vsent++; }
     av_frame_free(&sw); av_frame_free(&yuv);
     return 0;
 }
@@ -417,7 +449,7 @@ static void play_part(Job *j) {
     if (s->adec) avcodec_flush_buffers(s->adec);
     avfilter_graph_free(&s->ag);
     if (j->rate < 0.999 || j->rate > 1.001) tgraph(s, j->rate);
-    j->aout = 0;
+    j->aout = 0; j->vsent = 0;
     AVPacket *pkt = av_packet_alloc();
     AVFrame *f = av_frame_alloc();
     int eof = 0;
@@ -429,7 +461,13 @@ static void play_part(Job *j) {
                 if (need_v) avcodec_send_packet(s->vdec, NULL);
                 if (need_a) avcodec_send_packet(s->adec, NULL);
             } else {
-                if (pkt->stream_index == s->vs && need_v) avcodec_send_packet(s->vdec, pkt);
+                if (pkt->stream_index == s->vs && need_v) {
+                    /* correndo do quadro-chave até o ponto pedido: quadros que nenhum outro usa (B) não
+                       precisam ser decodificados (o clique na linha do tempo chega mais rápido) */
+                    double pt = pkt->pts != AV_NOPTS_VALUE ? vsec(s, pkt->pts) : 1e9;
+                    s->vdec->skip_frame = pt < j->a - 0.25 ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+                    avcodec_send_packet(s->vdec, pkt);
+                }
                 else if (pkt->stream_index == s->as && need_a) avcodec_send_packet(s->adec, pkt);
                 av_packet_unref(pkt);
             }
@@ -437,7 +475,7 @@ static void play_part(Job *j) {
         int got = 0;
         while (need_v && alive(j)) {
             int r = avcodec_receive_frame(s->vdec, f);
-            if (r < 0) { if (r == AVERROR_EOF) need_v = 0; break; }
+            if (r < 0) { if (r == AVERROR_EOF) need_v = 0; else if (r != AVERROR(EAGAIN)) note(j, "decodificador de imagem", r, 0); break; }
             got = 1;
             if (on_video(j, f)) need_v = 0;
             av_frame_unref(f);

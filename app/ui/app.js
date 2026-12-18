@@ -247,7 +247,17 @@
     };
   }
   // forma de onda mais detalhada em arquivos longos (para o zoom)
-  const waveBars = (q) => clamp(Math.round((q.src.durS || 60) * 60), 600, 8000);
+  // forma de onda: 200 pedaços por segundo, picos + corpo do som (bytes: metade picos, metade corpo)
+  const waveBars = (q) => clamp(Math.round((q.src.durS || 60) * 200), 600, 1500000);
+  function loadWave(q) {
+    if (!REAL || q.wave !== undefined) return;
+    q.wave = null;
+    inv('waveform', { id: q.id, bars: waveBars(q) }).then((buf) => {
+      const b = new Uint8Array(buf); const n = b.length >> 1;
+      q.wave = n ? { pk: b.subarray(0, n), rm: b.subarray(n, 2 * n) } : [];
+      if (selItem() === q) drawWave();
+    }).catch(() => { q.wave = []; });
+  }
   const fullDur = (q) => q.src.durS || secs(q.src.dur);
   // duração que vai sair: o trecho marcado ou o arquivo inteiro
   // trechos marcados [[início, fim], ...] em segundos (vazio = arquivo inteiro)
@@ -1255,7 +1265,7 @@
         fr.innerHTML = `<div class="ac-in">${ICONS.note}<b>${esc(q.file)}</b><span>${esc(audioSrcTxt(q.src))} · ${esc(q.src.dur)}</span></div>`;
         fi.innerHTML = ''; fitFrames();
         $('#tcEnd').textContent = tcF(q, fullDur(q)); setT(S.t, true);
-        if (REAL && q.wave === undefined) { q.wave = null; inv('waveform', { id: q.id, bars: waveBars(q) }).then((w) => { q.wave = w; if (selItem() === q) drawWave(); }).catch(() => { q.wave = []; }); }
+        loadWave(q);
         drawWave(); return;
       }
     }
@@ -1279,10 +1289,7 @@
     if (REAL) requestFrames(q);
     if (anim) { [fr, fi].forEach((f) => { f.classList.remove('flip'); void f.offsetWidth; f.classList.add('flip'); }); }
     $('#tcEnd').textContent = tcF(q, fullDur(q)); setT(S.t, true);
-    if (REAL && q.wave === undefined) {
-      q.wave = null;
-      inv('waveform', { id: q.id, bars: waveBars(q) }).then((w) => { q.wave = w; if (selItem() === q) drawWave(); }).catch(() => { q.wave = []; });
-    }
+    loadWave(q);
     drawWave();
   }
   $('#bCompare').onclick = () => { S.cmp = !S.cmp; if (!S.cmp) pvSt.in.key = ''; renderPreview(true); };
@@ -1429,25 +1436,43 @@
     cv.width = r.width * dpr; cv.height = r.height * dpr;
     const g = cv.getContext('2d'); g.scale(dpr, dpr);
     const css = getComputedStyle(root);
-    g.fillStyle = css.getPropertyValue('--wave').trim();
     const q = selItem(); if (!q) return;
-    const n = Math.floor((r.width - 4) / 3);
+    /* Forma de onda contínua (como nos editores): cada coluna de pixel pega o maior pico e o corpo do som (RMS)
+       do pedaço do arquivo que ela cobre, numa escala em decibéis (até -42 dB), para trechos baixos aparecerem.
+       Camada clara = picos; forte = corpo. */
+    const W = Math.floor(r.width); const mid = r.height / 2; const amp = (r.height - 8) / 2;
+    const db = (v) => (v <= 0 ? 0 : clamp((20 * Math.log10(v / 255) + 42) / 42, 0, 1));
+    let pkA = null, rmA = null;
     if (REAL) {
       const w = q.wave;
-      if (w && w.length) for (let i = 0; i < n; i++) {
-        const f = unvis((i + 0.5) / n); if (f < 0 || f > 1) continue;
-        const v = w[Math.min(w.length - 1, Math.floor(f * w.length))] / 255; const a = Math.max(1.5, v * (r.height - 10));
-        g.beginPath(); g.roundRect(2 + i * 3, (r.height - a) / 2, 2, a, 1); g.fill();
+      if (w && w.pk && w.pk.length) {
+        const N = w.pk.length; pkA = new Float32Array(W); rmA = new Float32Array(W);
+        for (let x = 0; x < W; x++) {
+          const f0 = unvis(x / W), f1 = unvis((x + 1) / W); if (f1 < 0 || f0 > 1) continue;
+          const a = clamp(Math.floor(f0 * N), 0, N - 1); const b = clamp(Math.max(a + 1, Math.floor(f1 * N)), a + 1, N);
+          let p = 0, s = 0;
+          for (let i = a; i < b; i++) { if (w.pk[i] > p) p = w.pk[i]; s += w.rm[i] * w.rm[i]; }
+          pkA[x] = db(p); rmA[x] = db(Math.sqrt(s / (b - a)));
+        }
       }
     } else {
       // demonstração: forma de onda fixa no arquivo (não muda com o zoom)
       const hash = (k) => { const x = Math.sin(k * 12.9898) * 43758.5453; return x - Math.floor(x); };
-      for (let i = 0; i < n; i++) {
-        const f = unvis((i + 0.5) / n); const X = f * 900;
+      pkA = new Float32Array(W); rmA = new Float32Array(W);
+      for (let x = 0; x < W; x++) {
+        const f = unvis((x + 0.5) / W); if (f < 0 || f > 1) continue; const X = f * 900;
         const env = .35 + .65 * Math.abs(Math.sin(X / 41) * Math.cos(X / 97));
-        const a = Math.max(1.5, env * (hash(Math.floor(f * 3000)) * .7 + .3) * (r.height - 10));
-        g.beginPath(); g.roundRect(2 + i * 3, (r.height - a) / 2, 2, a, 1); g.fill();
+        pkA[x] = env * (hash(Math.floor(f * 3000)) * .4 + .6); rmA[x] = pkA[x] * (.55 + hash(Math.floor(f * 1500) + 7) * .2);
       }
+    }
+    if (pkA) {
+      g.fillStyle = css.getPropertyValue('--wave-mid').trim(); g.fillRect(0, mid - 0.5, r.width, 1);
+      [[pkA, '--wave-pk'], [rmA, '--wave']].forEach(([arr, v]) => {
+        g.fillStyle = css.getPropertyValue(v).trim(); g.beginPath(); g.moveTo(0, mid);
+        for (let x = 0; x < W; x++) g.lineTo(x + 0.5, mid - Math.max(0.5, arr[x] * amp));
+        for (let x = W - 1; x >= 0; x--) g.lineTo(x + 0.5, mid + Math.max(0.5, arr[x] * amp));
+        g.closePath(); g.fill();
+      });
     }
     // bem de perto: um quadro sim, um não, levemente mais claro (dá para contar); traço mais alto em cada segundo
     const fps = frOf(q); const frames = framesOf(q); const px = r.width * S.zoom / frames;
@@ -2029,6 +2054,7 @@
         stage.classList.add('gl-wait');
         if (!EP) EP = new MecEnginePlayer(glc, actx, engIn || null);
         EP.start(url, {
+          onNote: (m) => { if (REAL) inv('view_note', { line: `motor | play | ${m}` }).catch(() => {}); },
           onTime: (ts) => {
             if (seq !== PL.seq || !PL.on) return;
             if (!PL.started) { PL.started = true; PL.t0 = performance.now(); stage.classList.remove('buffering', 'gl-wait'); }

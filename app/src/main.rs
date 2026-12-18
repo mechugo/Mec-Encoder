@@ -554,29 +554,37 @@ fn view_log(app: &AppHandle, text: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { let _ = writeln!(f, "[{now}] {text}"); }
 }
 
-/// Forma de onda da primeira faixa de áudio: `bars` valores de 0 a 255.
+/// Forma de onda da primeira faixa de áudio, `bars` pedaços (o app pede 200 por segundo): `bars` picos e depois
+/// `bars` valores do corpo do som (RMS), de 0 a 255 (255 = o pico mais alto do arquivo). Vai como bytes
+/// (ArrayBuffer na interface): com 200 por segundo, em JSON ficaria pesado demais em vídeos longos.
 #[tauri::command]
-async fn waveform(state: State<'_, AppState>, id: u64, bars: usize) -> Result<Vec<u8>, String> {
+async fn waveform(state: State<'_, AppState>, id: u64, bars: usize) -> Result<tauri::ipc::Response, String> {
     let info = item(&state, id)?;
     let ffmpeg = state.engine.ffmpeg()?;
-    if info.audio.is_empty() { return Ok(vec![]); }
+    if info.audio.is_empty() { return Ok(tauri::ipc::Response::new(vec![])); }
     tauri::async_runtime::spawn_blocking(move || {
         let out = tools::command(&ffmpeg)
             .args(["-nostdin", "-v", "error", "-i"]).arg(&info.path)
-            .args(["-map", "0:a:0", "-ac", "1", "-ar", "400", "-f", "s16le", "-"])
+            .args(["-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
             .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
         let samples: Vec<i16> = out.stdout.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
-        let bars = bars.clamp(16, 8000);
-        if samples.is_empty() { return Ok(vec![]); }
-        let per = (samples.len() as f64 / bars as f64).max(1.0);
-        let mut peaks: Vec<f64> = (0..bars).map(|i| {
+        if samples.is_empty() { return Ok(tauri::ipc::Response::new(vec![])); }
+        let bars = bars.clamp(16, 1_500_000).min(samples.len());
+        let per = samples.len() as f64 / bars as f64;
+        let mut pk = Vec::with_capacity(bars);
+        let mut rm = Vec::with_capacity(bars);
+        for i in 0..bars {
             let a = (i as f64 * per) as usize;
-            let b = (((i + 1) as f64 * per) as usize).min(samples.len()).max(a + 1).min(samples.len());
-            samples.get(a..b).map_or(0.0, |s| s.iter().map(|x| (*x as f64).abs()).fold(0.0, f64::max))
-        }).collect();
-        let max = peaks.iter().cloned().fold(1.0, f64::max);
-        for p in peaks.iter_mut() { *p = (*p / max).sqrt(); }
-        Ok(peaks.into_iter().map(|p| (p * 255.0).round() as u8).collect())
+            let b = (((i + 1) as f64 * per) as usize).clamp(a + 1, samples.len());
+            let s = &samples[a.min(samples.len() - 1)..b];
+            pk.push(s.iter().map(|x| (*x as f64).abs()).fold(0.0, f64::max));
+            rm.push((s.iter().map(|x| (*x as f64) * (*x as f64)).sum::<f64>() / s.len() as f64).sqrt());
+        }
+        let max = pk.iter().cloned().fold(1.0, f64::max);
+        let byte = |v: &f64| (v / max * 255.0).round().min(255.0) as u8;
+        let mut bytes: Vec<u8> = pk.iter().map(byte).collect();
+        bytes.extend(rm.iter().map(byte));
+        Ok(tauri::ipc::Response::new(bytes))
     })
     .await
     .map_err(|e| e.to_string())?

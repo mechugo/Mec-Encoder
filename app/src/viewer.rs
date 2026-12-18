@@ -79,8 +79,15 @@ pub fn exe_next_to(ffmpeg: &Path) -> Option<PathBuf> {
 
 impl Viewer {
     fn spawn(exe: &Path) -> Result<Proc, String> {
+        // o que o motor avisa (quadro de imagem descartado no play etc.) vai para %APPDATA%\...\engine.log
+        let err = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("com.hugomec.mecencoder").join("engine.log"))
+            .and_then(|p| {
+                if std::fs::metadata(&p).map_or(false, |m| m.len() > 1_000_000) { let _ = std::fs::rename(&p, p.with_extension("old.log")); }
+                std::fs::OpenOptions::new().create(true).append(true).open(p).ok()
+            })
+            .map_or(Stdio::null(), Stdio::from);
         let mut child = mec_core::tools::command(exe)
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(err)
             .spawn().map_err(|e| format!("viewer start: {e}"))?;
         let stdin = child.stdin.take().ok_or("viewer stdin")?;
         let out = BufReader::with_capacity(1 << 20, child.stdout.take().ok_or("viewer stdout")?);

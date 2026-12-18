@@ -75,7 +75,7 @@
       if (!this.initGl()) { cb.onError && cb.onError('webgl'); return; }
       const run = ++this.run;
       const s = this.s = { ctrl: new AbortController(), vq: [], pend: [], srcs: [], audio: false, info: null, end: false, t0: 0, last: null,
-        stalled: false, stallAt: 0, wake: null, cb, frames: 0, dropped: 0, fdur: 1 / 30 };
+        stalled: false, stallAt: 0, wake: null, cb, frames: 0, dropped: 0, fdur: 1 / 30, born: performance.now() };
       let res;
       try { res = await fetch(url, { signal: s.ctrl.signal, cache: 'no-store' }); } catch (e) { if (run === this.run) cb.onError && cb.onError(String(e)); return; }
       if (run !== this.run) return;
@@ -127,8 +127,8 @@
     // começa quando tem imagem e som suficientes (ou acabou a transmissão)
     maybeStart() {
       const s = this.s; if (s.t0 || !s.info) return;
-      const vOk = s.vq.length >= Math.min(6, Math.max(2, Math.round(0.1 / s.fdur))) || s.end;
-      const aOk = !s.audio || this.audioAhead() >= 0.12 || s.end;
+      const vOk = s.vq.length >= Math.min(4, Math.max(2, Math.round(0.06 / s.fdur))) || s.end;
+      const aOk = !s.audio || this.audioAhead() >= 0.08 || s.end;
       if (!vOk || !aOk) return;
       const first = s.vq.length ? s.vq[0].tout : s.pend.length ? s.pend[0].tout : 0;
       if (s.audio) { if (this.actx.state === 'suspended') this.actx.resume(); s.t0 = this.actx.currentTime + 0.06 - first; this.flushAudio(); }
@@ -147,7 +147,25 @@
       const tick = () => {
         if (run !== this.run) return;
         const s = this.s;
+        // o motor manda som mas nenhuma imagem (quadro descartado no motor): em vez de girar para sempre, avisa
+        // como erro e o app toca de outro jeito (conversão ao vivo)
+        if (!s.t0 && !s.vq.length && !s.end && s.info && (performance.now() - s.born > 4000 || this.audioAhead() > 3)) {
+          const cb = s.cb; cb.onNote && cb.onNote('o motor mandou som sem imagem: tocando de outro jeito');
+          this.stop(true); cb.onError && cb.onError('no-video'); return;
+        }
         if (s.t0) {
+          // proteção: o som do Windows travou (saída de áudio trocada ou perdida com o app aberto) e o relógio do
+          // som parou; sem isso a imagem fica parada no primeiro quadro. Passa para o relógio do PC (sem som).
+          if (s.audio && !s.stalled) {
+            const ct = this.actx.currentTime; const now = performance.now();
+            if (ct !== s.ctLast) { s.ctLast = ct; s.ctAt = now; }
+            else if (now - (s.ctAt || now) > 700) {
+              const t = this.clock(); s.audio = false; s.pend = [];
+              s.srcs.forEach((x) => { try { x.stop(); } catch {} }); s.srcs = [];
+              s.t0 = now / 1000 - t;
+              s.cb.onNote && s.cb.onNote(`som parado (${this.actx.state}): imagem pelo relógio do PC`);
+            }
+          }
           const t = this.clock();
           let f = null;
           while (s.vq.length && s.vq[0].tout <= t + 0.004) { if (f) s.dropped++; f = s.vq.shift(); }
@@ -160,7 +178,7 @@
             if (s.audio) this.actx.suspend(); s.cb.onStall && s.cb.onStall(true);
           } else if (s.stalled && (s.vq.length >= 4 || s.end)) {
             s.stalled = false;
-            if (s.audio) this.actx.resume(); else s.t0 += (performance.now() - s.stallAt) / 1000;
+            if (s.audio) { this.actx.resume(); s.ctAt = performance.now(); } else s.t0 += (performance.now() - s.stallAt) / 1000;
             s.stallAt = 0; s.cb.onStall && s.cb.onStall(false);
           }
           if (s.wake && s.vq.length <= Math.max(12, Math.round(0.5 / s.fdur))) { const w = s.wake; s.wake = null; w(); }
