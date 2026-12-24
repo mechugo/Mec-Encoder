@@ -43,7 +43,12 @@
     menu.append(b);
   });
   const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = t('posHint'); menu.append(hint);
-  (document.body || document.documentElement).append(host);
+  // Só entra na página enquanto o mouse está num vídeo, e sai depois: um elemento estranho parado na página
+  // pode fazer a verificação de CAPTCHA (que às vezes ocupa a página inteira) falhar.
+  function mount() {
+    const box = document.fullscreenElement || document.body || document.documentElement;
+    if (host.parentNode !== box) box.append(host);
+  }
 
   // ---------- posição ----------
   let video = null; let hideTimer = 0; let drag = null;
@@ -61,10 +66,11 @@
   function place() {
     if (!video || !video.isConnected || blocked()) { hide(); return; }
     const r = video.getBoundingClientRect(); const f = frac();
+    mount();
     btn.style.display = 'flex';
     moveTo(r.left + PAD + f.x * (r.width - SIZE - 2 * PAD), r.top + PAD + f.y * (r.height - SIZE - 2 * PAD));
   }
-  function hide() { if (drag) return; btn.style.display = 'none'; hideMenu(); video = null; }
+  function hide() { if (drag) return; btn.style.display = 'none'; hideMenu(); video = null; host.remove(); }
   function hideMenu() { menu.style.display = 'none'; }
 
   // vídeo debaixo do mouse (mesmo com os controles do site por cima dele)
@@ -82,7 +88,7 @@
   }, { passive: true });
   addEventListener('scroll', () => { if (video && !drag) place(); }, { passive: true, capture: true });
   addEventListener('resize', () => { if (video) place(); });
-  document.addEventListener('fullscreenchange', () => { (document.fullscreenElement || document.body || document.documentElement).append(host); hide(); });
+  document.addEventListener('fullscreenchange', hide);
 
   // ---------- arrastar = reposicionar; clicar = menu ----------
   btn.addEventListener('pointerdown', (e) => {

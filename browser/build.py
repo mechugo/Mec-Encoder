@@ -1,6 +1,7 @@
 """Monta a extensão do Mec Encoder para cada navegador:
 
-    python browser/build.py
+    python browser/build.py           (versão final: pastas + zips das lojas)
+    python browser/build.py --teste   (só as pastas, com "TESTE" no nome da extensão)
 
 - browser/src/            código comum (popup, background, botão em cima dos vídeos, textos, ícones)
 - browser/manifest.*.json o manifest de cada um (firefox, chromium = Chrome e Edge)
@@ -13,6 +14,7 @@ sem compactação (Chrome) ter sempre o mesmo ID. Os dois manifests precisam ter
 """
 import json, pathlib, shutil, sys, zipfile
 
+teste = '--teste' in sys.argv
 here = pathlib.Path(__file__).resolve().parent
 src = here / 'src'
 dist = here / 'dist'
@@ -30,8 +32,10 @@ for target, label in TARGETS.items():
     shutil.rmtree(folder, ignore_errors=True)
     shutil.copytree(src, folder)
     man = manifests[target]
+    if teste:
+        man['name'] = f'Mec Encoder TESTE {version}'
     (folder / 'manifest.json').write_text(json.dumps(man, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    if out.is_dir():
+    if out.is_dir() and not teste:
         store = dict(man); store.pop('key', None)
         (out / label / version).mkdir(parents=True, exist_ok=True)
         z = out / label / version / f'MecEncoder-{label}-{version}.zip'

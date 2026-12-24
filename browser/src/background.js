@@ -40,7 +40,14 @@ async function send(msg, tabId) {
 /* Botão em cima de qualquer vídeo (chave na aba Avançado do menu do ícone, desligado por padrão).
    Ligado = permissão "todos os sites" + script registrado (vale no X também, com o link do post).
    Sites da lista "Sites sem o botão" são conferidos pelo próprio script. */
-const FLOAT = { id: 'mec-float-2', all: { origins: ['<all_urls>'] } };
+const FLOAT = {
+  id: 'mec-float-3', all: { origins: ['<all_urls>'] },   // mudou o registro (matches, exclude…)? Suba o número
+  // quadros de CAPTCHA: o script nem entra (senão a verificação pode falhar)
+  exclude: [
+    '*://*.google.com/recaptcha/*', '*://*.recaptcha.net/*', '*://*.hcaptcha.com/*', '*://challenges.cloudflare.com/*',
+    '*://*.arkoselabs.com/*', '*://*.funcaptcha.com/*', '*://*.geetest.com/*', '*://*.captcha-delivery.com/*', '*://*.awswaf.com/*',
+  ],
+};
 async function floatState() {
   const { float = false } = await browser.storage.local.get('float');
   return float && await browser.permissions.contains(FLOAT.all);
@@ -48,13 +55,13 @@ async function floatState() {
 async function floatSync() {
   const on = await floatState();
   const regs = await browser.scripting.getRegisteredContentScripts();
-  // versões antigas do registro (mec-float sem o X) saem
+  // versões antigas do registro saem
   const old = regs.filter((r) => r.id.startsWith('mec-float') && r.id !== FLOAT.id).map((r) => r.id);
   if (old.length) await browser.scripting.unregisterContentScripts({ ids: old });
   const reg = regs.some((r) => r.id === FLOAT.id);
   if (on && !reg) {
     await browser.scripting.registerContentScripts([{
-      id: FLOAT.id, matches: ['<all_urls>'],
+      id: FLOAT.id, matches: ['<all_urls>'], excludeMatches: FLOAT.exclude,
       js: ['content/float.js'], allFrames: true, runAt: 'document_idle', persistAcrossSessions: true,
     }]);
   } else if (!on && reg) {
