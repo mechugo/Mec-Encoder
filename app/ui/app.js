@@ -1875,6 +1875,9 @@
         <span class="dur">${fmtDur(b - a)}</span>
         <button class="x" data-del="${i}" title="${esc(L.cutDel)}">${ICONS.x}</button><i class="pbar"></i></div>`).join('')
       : `<div class="cut-empty">${kf(L.cutEmpty)}</div>`;
+    // mudou o corte escolhido (ou entrou um novo): a lista rola até ele
+    const key = `${q.id}|${cs.length}|${q.cutSel || 0}`;
+    if (key !== el.dataset.key) { el.dataset.key = key; requestAnimationFrame(() => { const r = el.querySelector('.cut-row.sel'); if (r) r.scrollIntoView({ block: 'nearest' }); }); }
     markCutRow();
   }
   // a linha do trecho em que a agulha está fica marcada

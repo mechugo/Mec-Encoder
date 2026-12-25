@@ -540,7 +540,7 @@
 .cut-mode button{height:34px;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:13px;font-weight:500;color:var(--text-2)}
 .cut-mode button svg{width:16px;height:16px}
 .cut-mode button.active{background:var(--seg-pill);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.2)}
-.cut-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:4px;margin:0 -6px;padding:0 6px}
+.cut-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:4px;margin:0 -6px;padding:0 6px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--text-3) 55%,transparent) transparent}
 .cut-row{display:grid;grid-template-columns:20px 1fr 10px 1fr auto 20px;align-items:center;gap:4px;height:40px;padding:0 6px;border-radius:8px;cursor:pointer;border:1px solid transparent}
 .cut-row:hover{background:var(--hover)}
 .cut-row.sel{background:color-mix(in srgb,var(--yellow) 10%,transparent);border-color:color-mix(in srgb,var(--yellow) 35%,transparent)}
@@ -650,7 +650,8 @@
 .cutter .meter{display:flex}
 
 /* lista de trechos: o número vira ▶ ao passar o mouse e toca só aquele trecho */
-.cut-row{position:relative;overflow:hidden}
+/* flex:none: com muitos cortes a lista rola, as linhas não encolhem */
+.cut-row{position:relative;overflow:hidden;flex:none}
 .cut-row .n{position:relative;border:0;padding:0;cursor:pointer;transition:transform .2s var(--spring),box-shadow .2s}
 .cut-row .n svg{display:none;width:10px;height:10px}
 .cut-row .n:hover{transform:scale(1.15)}
