@@ -2887,14 +2887,24 @@
   const CODEC = { h264: 'H.264', avc1: 'H.264', vp9: 'VP9', vp09: 'VP9', av01: 'AV1', av1: 'AV1', hevc: 'HEVC', h265: 'HEVC', hvc1: 'HEVC', hev1: 'HEVC' };
   const dlCodec = (c) => { const k = String(c || '').toLowerCase().split('.')[0]; return CODEC[k] || (k && k !== 'none' ? k.toUpperCase() : ''); };
 
+  const dlKeep = ({ id, url, kind, status, meta, files, size, web, err, errCode, t, extras, height, subs, thumb, audioFmt, section, gif, dest, name, nameTpl, page }) => ({ id, url, kind, status, meta, files, size, web, err, errCode, t, extras, height, subs, thumb, audioFmt, section, gif, dest, name, nameTpl, page });
+  // concluídos, falhas e cancelados: aqui. Na fila, baixando ou convertendo: downloads.json (continuam na próxima abertura)
+  let dlPend = null;
   function dlSave() {
-    const keep = DL.list.filter((it) => ['done', 'err', 'cancel'].includes(it.status)).slice(0, 60)
-      .map(({ id, url, kind, status, meta, files, size, web, err, errCode, t, extras, height, subs, thumb, audioFmt, section, gif, dest, name, nameTpl, page }) => ({ id, url, kind, status, meta, files, size, web, err, errCode, t, extras, height, subs, thumb, audioFmt, section, gif, dest, name, nameTpl, page }));
+    const keep = DL.list.filter((it) => ['done', 'err', 'cancel'].includes(it.status)).slice(0, 60).map(dlKeep);
     store.set('mec.downloads', JSON.stringify(keep));
+    if (!REAL) return;
+    const list = DL.list.filter((it) => it.status === 'wait' || it.status === 'run').map((it) => Object.assign(dlKeep(it), { status: 'wait' }));
+    const txt = JSON.stringify(list);
+    if (txt !== dlPend) { dlPend = txt; inv('save_downloads', { list }).catch(() => { dlPend = null; }); }
   }
-  function dlLoad() {
+  function dlLoad(pending) {
     try { DL.list = JSON.parse(store.get('mec.downloads') || '[]').filter((it) => it && it.url); } catch { DL.list = []; }
+    const have = new Set(DL.list.map((it) => it.id));
+    const back = (Array.isArray(pending) ? pending : []).filter((it) => it && it.url && it.id && !have.has(it.id));
+    if (back.length) DL.list = [...back.map((it) => Object.assign(it, { status: 'wait', step: null })), ...DL.list].sort((x, y) => (y.id || 0) - (x.id || 0));
     DL.seq = DL.list.reduce((m, it) => Math.max(m, it.id || 0), Date.now());
+    return back.length;
   }
 
   // abas: Converter, Cortar (o Cortador do vídeo escolhido) e Baixar
@@ -3015,7 +3025,7 @@
     urls.slice().reverse().forEach((url) => {
       DL.list.unshift(Object.assign({ id: ++DL.seq, url, kind, status: 'wait', meta: null, step: null, t: now, web: '' }, opts || {}));
     });
-    DL.tab = 'active'; dlRender(); dlPump();
+    DL.tab = 'active'; dlSave(); dlRender(); dlPump();
   }
   function dlPump() {
     if (!DL.tools || !DL.tools.ytdlp || DL.setup || DL.updating) return;
@@ -3038,6 +3048,7 @@
       notify(L.dlDone((it.meta && it.meta.title) || dlShort(it.url)));
     } catch (e) {
       const s = String(e);
+      if (s === 'closing') return;   // o app está fechando: continua na próxima abertura
       if (s === 'cancelled') it.status = 'cancel';
       else { const i = s.indexOf('|'); it.status = 'err'; it.errCode = i > 0 ? s.slice(0, i) : s.startsWith('dl-') ? s : 'unknown'; it.err = i > 0 ? s.slice(i + 1) : s; }
       if (it.errCode === 'dl-setup') { DL.entered = false; dlEnter(); }
@@ -3062,7 +3073,7 @@
     if (it.status === 'wait') { it.status = 'cancel'; dlPatch(it); dlSave(); return; }
     if (REAL) inv('dl_cancel', { id: it.id }).catch(() => {}); else if (it.timer) { clearInterval(it.timer); it.status = 'cancel'; DL.running--; dlPatch(it); dlPump(); }
   }
-  function dlRetry(it) { it.status = 'wait'; it.err = null; it.errCode = null; dlPatch(it); dlPump(); }
+  function dlRetry(it) { it.status = 'wait'; it.err = null; it.errCode = null; dlSave(); dlPatch(it); dlPump(); }
   function dlRemove(it) { DL.list = DL.list.filter((x) => x !== it); dlSave(); dlRender(); }
 
   function dlErrText(it) {
@@ -4581,10 +4592,11 @@
       }
       if (!st.engine.ffmpeg) S.engine.status = 'missing';
     } catch (e) { console.error(e); }
-    applyTheme(); dlLoad(); applyLang(); renderAll();
+    applyTheme(); const dlBack = dlLoad(st0 && st0.downloads); applyLang(); renderAll();
     setView(S.set.view === 'dl' ? 'dl' : 'conv', true);
     requestAnimationFrame(() => inv('ready').catch(() => {}));
     restoreQueue(st0 && st0.queue);
+    if (dlBack) dlEnter();   // continua os downloads que ficaram pela metade
     sendWatch();
     if (S.engine.status === 'missing') toast(L.ffmpegMissing);
 

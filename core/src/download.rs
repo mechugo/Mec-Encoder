@@ -680,6 +680,9 @@ pub fn self_update(ytdlp: &Path) -> Result<String, String> {
     version(ytdlp).ok_or_else(|| "yt-dlp not working after update".into())
 }
 
+/// O app está fechando: os downloads param, mas as pastas de trabalho ficam para continuar depois.
+pub static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Fila da conversão para web: os downloads correm juntos, mas só um vídeo converte por vez (vários ao mesmo tempo
 /// dividem a mesma placa e deixam o PC lento). Ordem de chegada.
 struct Line1 { queue: Mutex<Vec<u64>>, freed: std::sync::Condvar, next: std::sync::atomic::AtomicU64 }
@@ -725,7 +728,8 @@ pub fn run(job: &Job, t: &Tools, work: &Path, h: &Hooks, on: &(dyn Fn(Event) + S
     std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&job.dest).map_err(|e| format!("{e} ({})", job.dest.display()))?;
     let res = run_inner(job, t, work, h, on);
-    let _ = std::fs::remove_dir_all(work);
+    // app fechando: o que já baixou fica, para continuar na próxima abertura
+    if !CLOSING.load(Ordering::SeqCst) { let _ = std::fs::remove_dir_all(work); }
     res
 }
 

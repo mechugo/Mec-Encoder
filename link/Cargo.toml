@@ -1,6 +1,6 @@
 [package]
 name = "mec-link"
-version = "0.3.17-teste.4"
+version = "0.3.17-teste.5"
 edition = "2021"
 description = "Mec Encoder: ponte entre a extensão do navegador e o app (native messaging)"
 license = "MIT"

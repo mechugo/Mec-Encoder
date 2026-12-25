@@ -435,6 +435,10 @@ async fn pick_dir(app: AppHandle, start: Option<PathBuf>) -> Result<Option<PathB
 #[tauri::command]
 fn save_queue(app: AppHandle, queue: Value) -> Result<(), String> { store::save_queue(&app, &queue) }
 
+/// Downloads pendentes (downloads.json).
+#[tauri::command]
+fn save_downloads(app: AppHandle, list: Value) -> Result<(), String> { store::save_downloads(&app, &list) }
+
 /// Fila da última vez: lê cada arquivo de novo. Devolve, na mesma ordem, o id novo e os dados do arquivo,
 /// ou null se o arquivo sumiu. As miniaturas chegam depois (item-thumb).
 #[tauri::command]
@@ -882,6 +886,7 @@ fn get_state(app: AppHandle, state: State<'_, AppState>) -> Value {
         "cameraPreset": Preset::camera_422(),
         "settings": store::load_settings(&app),
         "queue": store::load_queue(&app),
+        "downloads": store::load_downloads(&app),
         "engine": {
             "ffmpeg": e.ffmpeg.is_some(),
             "status": *e.status.lock().unwrap(),
@@ -1358,7 +1363,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            render_cancel, pick, add, pick_dir, save_queue, restore_queue, power, set_watch, job_status, open_jobs_dir, automation_info, forget, duplicate, preview, waveform, render, stop, get_state, save_presets, save_settings,
+            render_cancel, pick, add, pick_dir, save_queue, save_downloads, restore_queue, power, set_watch, job_status, open_jobs_dir, automation_info, forget, duplicate, preview, waveform, render, stop, get_state, save_presets, save_settings,
             default_presets, view_frame, view_play, view_cache, view_note, play_file, play_live, play_stop, play_proxy, previews_size, previews_clear, previews_prune, import_enc, export_presets, import_presets, reveal, open_data_dir, open_log, open_url, notify, ready, ext_take, firefox_info, firefox_install, check_update, download_update, apply_update, update_ready,
             downloader::dl_status, downloader::dl_install, downloader::dl_update, downloader::dl_start, downloader::dl_cancel, downloader::dl_open_dir, downloader::dl_clipboard, downloader::dl_play, downloader::dl_rename, downloader::dl_accounts, downloader::dl_login, downloader::dl_logout, downloader::dl_info
         ])

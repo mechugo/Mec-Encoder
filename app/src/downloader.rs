@@ -36,6 +36,7 @@ pub struct Downloads {
 impl Downloads {
     /// Ao fechar o app: para tudo.
     pub fn stop_all(&self) {
+        download::CLOSING.store(true, Ordering::SeqCst);
         for c in self.cancel.lock().unwrap().values() { c.store(true, Ordering::SeqCst); }
         for c in self.children.lock().unwrap().values_mut() { download::kill_tree(c); }
     }
@@ -206,6 +207,8 @@ pub async fn dl_start(app: AppHandle, state: State<'_, AppState>, id: u64, url: 
         if let Some(f) = &tools.cookies { let _ = std::fs::remove_file(f); }
         r
     }).await.map_err(|e| e.to_string())?;
+    // fechando: não é cancelamento do usuário; o download continua na próxima abertura
+    if res.is_err() && download::CLOSING.load(Ordering::SeqCst) { return Err("closing".into()); }
     res.map_err(|e| if e.starts_with("dl-") || e == "cancelled" { e } else {
         match mec_core::command::explain(&e) { "unknown" => e, c if c == e => e, c => format!("{c}|{e}") }
     })
@@ -520,7 +523,14 @@ fn clipboard_text() -> Option<String> {
 fn clipboard_text() -> Option<String> { None }
 
 /// Pastas de trabalho que sobraram (app fechado no meio de um download).
-pub fn clean_work(app: &AppHandle) { let _ = std::fs::remove_dir_all(tools_dir(app).join("work")); }
+/// Sobras de downloads: sai tudo, menos o que está pendente (downloads.json) e vai continuar.
+pub fn clean_work(app: &AppHandle) {
+    let keep: Vec<String> = crate::store::load_downloads(app).as_array().into_iter().flatten()
+        .filter_map(|d| d["id"].as_u64()).map(|id| id.to_string()).collect();
+    for e in std::fs::read_dir(tools_dir(app).join("work")).into_iter().flatten().flatten() {
+        if !keep.iter().any(|k| *k == e.file_name().to_string_lossy()) { let _ = std::fs::remove_dir_all(e.path()); }
+    }
+}
 
 #[cfg(test)]
 mod tests {

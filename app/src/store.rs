@@ -16,19 +16,24 @@ pub fn dir(app: &AppHandle) -> PathBuf {
 /// Grava num arquivo temporário e troca no final, para nunca deixar um JSON pela metade.
 fn write_atomic(path: &PathBuf, text: &str) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    // sync_all: garante que foi para o disco antes da troca (senão uma queda de energia deixa o arquivo vazio)
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(text.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
+    }
     if path.exists() {
         let bak = path.with_extension("bak");
-        let _ = std::fs::copy(path, bak);
+        // só um arquivo que ainda abre vira cópia de segurança
+        if parse(path).is_some() { let _ = std::fs::copy(path, bak); }
     }
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
 fn read_json(path: &PathBuf) -> Option<Value> {
-    let text = std::fs::read_to_string(path).ok()
-        .or_else(|| std::fs::read_to_string(path.with_extension("bak")).ok())?;
-    serde_json::from_str(&text).ok()
+    parse(path).or_else(|| parse(&path.with_extension("bak")))
 }
+fn parse(path: &std::path::Path) -> Option<Value> { serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok() }
 
 /// Como os presets foram carregados.
 pub struct Loaded {
@@ -83,4 +88,14 @@ pub fn load_queue(app: &AppHandle) -> Value {
 pub fn save_queue(app: &AppHandle, queue: &Value) -> Result<(), String> {
     let text = serde_json::to_string(queue).map_err(|e| e.to_string())?;
     write_atomic(&dir(app).join("queue.json"), &text)
+}
+
+/// Downloads pendentes (na fila, baixando ou convertendo): continuam na próxima abertura.
+pub fn load_downloads(app: &AppHandle) -> Value {
+    read_json(&dir(app).join("downloads.json")).unwrap_or(Value::Null)
+}
+
+pub fn save_downloads(app: &AppHandle, list: &Value) -> Result<(), String> {
+    let text = serde_json::to_string(list).map_err(|e| e.to_string())?;
+    write_atomic(&dir(app).join("downloads.json"), &text)
 }
