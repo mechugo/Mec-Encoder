@@ -148,8 +148,9 @@
         if (run !== this.run) return;
         const s = this.s;
         // o motor manda som mas nenhuma imagem (quadro descartado no motor): em vez de girar para sempre, avisa
-        // como erro e o app toca de outro jeito (conversão ao vivo)
-        if (!s.t0 && !s.vq.length && !s.end && s.info && (performance.now() - s.born > 4000 || this.audioAhead() > 3)) {
+        // como erro e o app toca de outro jeito (conversão ao vivo). Som adiantado sozinho não é defeito: com
+        // quadros-chave distantes ele chega segundos antes da imagem, por isso o tempo mínimo de espera
+        if (!s.t0 && !s.vq.length && !s.end && s.info && (performance.now() - s.born > 4000 || (this.audioAhead() > 3 && performance.now() - s.born > 2000))) {
           const cb = s.cb; cb.onNote && cb.onNote('o motor mandou som sem imagem: tocando de outro jeito');
           this.stop(true); cb.onError && cb.onError('no-video'); return;
         }

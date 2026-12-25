@@ -1536,7 +1536,7 @@
      nele (ímã; Alt arrasta sem ímã). Tocando: para enquanto arrasta e continua de onde soltar. */
   function scrub(e, q, el) {
     const r = el.getBoundingClientRect(); const d = fullDur(q); const fr = frOf(q);
-    const resume = PL.on && PL.plan && PL.plan.kind !== 'cut' ? PL.plan.kind : null; if (PL.on) playStop(null, true);
+    const resume = PL.on && PL.plan && PL.plan.kind !== 'cut' ? PL.plan.kind : null; if (PL.on) playStop(null, 'hold');
     const mv = (ev) => {
       let t = clamp(unvis((ev.clientX - r.left) / r.width), 0, 1) * d; let hit = null;
       if (!ev.altKey) (q.cuts || []).forEach(([a, b]) => [a, b - 1 / fr].forEach((s) => {
@@ -2002,6 +2002,12 @@
   }
   const curSrc = () => (PL.mode === 'engine' ? (PL.engT != null ? PL.engT : PL.cur ? PL.cur[0][PL.dir < 0 ? 1 : 0] : 0) : srcOf(vid.currentTime));
 
+  // Até o primeiro quadro do play aparecer, fica a imagem parada (a tela de vídeo vazia é preta). Clicou na linha do
+  // tempo durante o play: o último quadro tocado continua na tela até a imagem parada do ponto novo ficar pronta.
+  function glWait(seq) {
+    const add = () => { if (PL.on && seq === PL.seq && !PL.started) stage.classList.add('gl-wait'); };
+    if (PL.held) stillReady(add); else add();
+  }
   async function playStart(o) {
     const q = selItem(); if (!playable(q)) return;
     if (PL.on) playStop(null, true);
@@ -2011,9 +2017,10 @@
     if (S.cmp) { S.cmpHold = true; S.cmp = false; renderPreview(); }
     clearTimeout(PL.badgeT); $('#playBadge').classList.remove('fade'); $('#playBadge').hidden = true;
     stage.classList.add('playing'); stage.classList.toggle('buffering', REAL);
+    if (REAL) glWait(seq);
     renderPlayUi(); renderPlayInfo(plan.parts[0][0]);
     if (!REAL) { PL.mode = 'demo'; PL.cur = plan.parts; PL.dt = plan.parts[0][0]; PL.last = performance.now(); plLoop(seq); return; }
-    glc.remove(); $('#frame').append(vid);
+    if (!engOk(q)) { glc.remove(); $('#frame').append(vid); }
     audioGraph();
     // para trás só pelo motor
     if (plan.dir < 0 && !engOk(q)) { playStop(null, true); return; }
@@ -2047,19 +2054,17 @@
     try {
       mode = await plMode(q); if (seq !== PL.seq) return;
       Object.assign(PL, { cur: parts, mode, i: 0, started: false });
-      stage.classList.add('buffering');
+      stage.classList.add('buffering'); if (mode === 'engine') glWait(seq); else stage.classList.add('gl-wait');
       if (mode === 'engine') {
         const url = await inv('view_play', { id: q.id, cfg: pvCfg(q), parts, max: playMax(q), rate: PL.rate, dir: PL.dir || 1 });
         if (seq !== PL.seq) return;
         vid.pause(); vid.remove(); $('#frame').append(glc); applyPz();
-        // até chegar o primeiro quadro, a tela do play guarda o último de antes: mostra o quadro parado (já no ponto novo)
-        stage.classList.add('gl-wait');
         if (!EP) EP = new MecEnginePlayer(glc, actx, engIn || null);
         EP.start(url, {
           onNote: (m) => { if (REAL) inv('view_note', { line: `motor | play | ${m}` }).catch(() => {}); },
           onTime: (ts) => {
             if (seq !== PL.seq || !PL.on) return;
-            if (!PL.started) { PL.started = true; PL.t0 = performance.now(); stage.classList.remove('buffering', 'gl-wait'); }
+            if (!PL.started) { PL.started = true; PL.held = false; PL.t0 = performance.now(); stage.classList.remove('buffering', 'gl-wait'); }
             PL.engT = ts; setT(ts / fullDur(q), true); renderPlayInfo(ts); meterTick();
           },
           onEnd: () => { if (seq === PL.seq && PL.on) plFinish(); },
@@ -2142,10 +2147,14 @@
     if (q && selItem() === q) setT(t / fullDur(q), quiet);
     const hide = () => {
       if (PL.on) return;
+      PL.held = false;
       stage.classList.remove('playing', 'buffering');
       if (S.cmpHold) { S.cmpHold = false; S.cmp = true; renderPreview(); }
     };
-    if (quiet || !REAL) hide(); else { stillReady(hide); setTimeout(hide, 1500); }
+    // 'hold' (clique na linha do tempo): o último quadro do play fica até a imagem do ponto novo chegar
+    PL.held = quiet === 'hold' && REAL;
+    if (PL.held) { const sq = PL.seq; Promise.resolve().then(() => { stillReady(hide); }); setTimeout(() => { if (sq === PL.seq) hide(); }, 1500); }   // depois que o clique pedir a imagem nova
+    else if (quiet || !REAL) hide(); else { stillReady(hide); setTimeout(hide, 1500); }
     // o tempo do trecho fica na tela um instante
     const bd = $('#playBadge'); if (!bd.hidden) { bd.classList.add('fade'); clearTimeout(PL.badgeT); PL.badgeT = setTimeout(() => { if (!PL.on) { bd.hidden = true; bd.classList.remove('fade'); } }, 1600); }
     renderPlayUi(); meterDecay();
@@ -2183,7 +2192,10 @@
     if (PL.mode !== 'demo' && vid.requestVideoFrameCallback && !PL.q.src.audioOnly) vid.requestVideoFrameCallback(go);
     else requestAnimationFrame((now) => go(now));
   }
-  vid.addEventListener('playing', () => { if (!PL.on) return; stage.classList.remove('buffering'); if (!PL.started) PL.t0 = performance.now(); PL.started = true; });
+  vid.addEventListener('playing', () => { if (!PL.on) return; const sq = PL.seq; const show = () => { if (PL.on && sq === PL.seq) stage.classList.remove('gl-wait'); };
+    if (vid.requestVideoFrameCallback) vid.requestVideoFrameCallback(show); else show();
+    setTimeout(show, 400);   // só som, ou navegador que não avisa o quadro
+    stage.classList.remove('buffering'); if (!PL.started) PL.t0 = performance.now(); PL.started = true; });
   vid.addEventListener('waiting', () => { if (PL.on && PL.started) { stage.classList.add('buffering'); PL.waitAt = performance.now(); } });
   vid.addEventListener('ended', () => { if (PL.on && PL.mode !== 'demo') plFinish(); });
   vid.addEventListener('error', () => { if (PL.on && PL.mode) plFail(PL.mode, vid.error ? `media error ${vid.error.code}` : 'error'); });
