@@ -3094,7 +3094,8 @@
   }
   function dlStatus(it) {
     const st = it.step || {}; const pct = (x) => `${Math.round(clamp(x || 0, 0, 1) * 100)}%`;
-    const xBtn = `<button class="dk-ib x" data-act="cancel" title="${esc(L.cancel)}">${ICONS.x}</button>`;
+    // na fila ou baixando: copiar o link e cancelar
+    const xBtn = `${it.url ? `<button class="dk-ib" data-act="copylink" title="${esc(L.dlCopyLink)}">${DL_ICONS.link}</button>` : ''}<button class="dk-ib x" data-act="cancel" title="${esc(L.cancel)}">${ICONS.x}</button>`;
     if (it.status === 'wait') return `<div class="dk-done"><span class="dk-muted">${esc(L.dlWait)}</span><span class="dk-acts">${xBtn}</span></div>`;
     if (it.status === 'run') {
       const stage = st.stage || 'download';
@@ -3103,6 +3104,8 @@
         return `<div class="dk-st-top"><span>${esc(L.dlDownloading)}</span><span class="dk-pct">${pct(st.p)}</span>${xBtn}</div>
           <div class="dk-bar"><i style="--p:${clamp(st.p || 0, 0, 1)}"></i></div><div class="dk-st-sub">${esc(sub || ' ')}</div>`;
       }
+      // baixado, esperando a vez de converter (um por vez)
+      if (stage === 'web-wait') return `<div class="dk-done"><span class="dk-muted">${esc(L.dlWait)} · ${esc(L.dlWebing)}</span><span class="dk-acts">${xBtn}</span></div>`;
       if (stage === 'web' || stage === 'remux') {
         const m = it.meta || {}; const from = dlCodec(m.vcodec);
         const eng = S.engine.status === 'nvenc' ? 'NVENC' : 'CPU';
@@ -3129,11 +3132,12 @@
       const ex = (it.extras || []).map((x) => String(x).split('.').pop().toUpperCase()).filter((v, i, a) => a.indexOf(v) === i);
       return `<div class="dk-done">${DL_ICONS.ok}${esc(L.dlReady)}<span class="dk-sz">${it.size ? dlBytes(it.size) : ''}${ex.length ? ' · +' + esc(ex.join(' +')) : ''}</span><span class="dk-acts">${links}${toGif}${toCut}${toQ}<button class="dk-ib" data-act="show" title="${esc(L.showInFolder)}">${DL_ICONS.folder}</button>${rm}</span></div>`;
     }
-    const acts = `<div class="dk-err-acts"><button class="link" data-act="retry">${esc(L.dlRetry)}</button><button class="link" data-act="remove">${esc(L.dlRemove)}</button></div>`;
+    const copy = it.url ? `<button class="link" data-act="copylink">${esc(L.dlCopyLink)}</button>` : '';
+    const acts = `<div class="dk-err-acts"><button class="link" data-act="retry">${esc(L.dlRetry)}</button>${copy}<button class="link" data-act="remove">${esc(L.dlRemove)}</button></div>`;
     if (it.status === 'cancel') return `<span class="dk-muted">${esc(L.dlCancelled)}</span>${acts}`;
     const acc = LOGIN_ERRS.includes(it.errCode) ? dlAccOf(it) : null;
     if (acc && !acc.on) return `<span class="dk-err" title="${esc(it.err || '')}">${esc(dlErrText(it))}</span>
-      <div class="dk-err-acts"><button class="link dk-login" data-act="login">${esc(L.dlSignIn(acc.name))}</button><button class="link" data-act="remove">${esc(L.dlRemove)}</button></div>`;
+      <div class="dk-err-acts"><button class="link dk-login" data-act="login">${esc(L.dlSignIn(acc.name))}</button>${copy}<button class="link" data-act="remove">${esc(L.dlRemove)}</button></div>`;
     return `<span class="dk-err" title="${esc(it.err || '')}">${esc(dlErrText(it))}</span>${acts}`;
   }
   // nome mostrado: o do arquivo depois de pronto (muda ao renomear); antes, o título do site

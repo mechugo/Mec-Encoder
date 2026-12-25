@@ -179,7 +179,7 @@ pub struct Meta {
     pub upload_date: String,
 }
 
-/// Andamento: `stage` é "download", "merge" (juntando vídeo e áudio), "audio" (convertendo o áudio) ou "web".
+/// Andamento: `stage` é "download", "merge" (juntando vídeo e áudio), "audio" (convertendo o áudio), "web-wait" (esperando a vez de converter) ou "web".
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize), serde(rename_all = "camelCase"))]
 pub struct Step {
@@ -680,6 +680,44 @@ pub fn self_update(ytdlp: &Path) -> Result<String, String> {
     version(ytdlp).ok_or_else(|| "yt-dlp not working after update".into())
 }
 
+/// Fila da conversão para web: os downloads correm juntos, mas só um vídeo converte por vez (vários ao mesmo tempo
+/// dividem a mesma placa e deixam o PC lento). Ordem de chegada.
+struct Line1 { queue: Mutex<Vec<u64>>, freed: std::sync::Condvar, next: std::sync::atomic::AtomicU64 }
+static WEB_LINE: Line1 = Line1::new();
+
+/// A vez de quem está convertendo (ou esperando). Ao sair de cena, por qualquer motivo, libera o próximo.
+struct Turn<'a> { line: &'a Line1, ticket: u64 }
+
+impl Line1 {
+    const fn new() -> Self {
+        Self { queue: Mutex::new(Vec::new()), freed: std::sync::Condvar::new(), next: std::sync::atomic::AtomicU64::new(0) }
+    }
+    /// Espera a vez. `on_wait` roda uma vez, só se houver alguém na frente. `None` = cancelado na espera.
+    fn enter(&self, cancel: &std::sync::atomic::AtomicBool, on_wait: impl FnOnce()) -> Option<Turn<'_>> {
+        let (turn, busy) = {
+            let mut q = self.queue.lock().unwrap();
+            let ticket = self.next.fetch_add(1, Ordering::SeqCst);
+            q.push(ticket);
+            (Turn { line: self, ticket }, q[0] != ticket)
+        };
+        if busy { on_wait(); }
+        loop {
+            if cancel.load(Ordering::SeqCst) { return None; }
+            let q = self.queue.lock().unwrap();
+            if q[0] == turn.ticket { break; }
+            // acorda de tempo em tempo para notar o cancelamento
+            drop(self.freed.wait_timeout(q, std::time::Duration::from_millis(200)).unwrap());
+        }
+        Some(turn)
+    }
+}
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.line.queue.lock().unwrap().retain(|t| *t != self.ticket);
+        self.line.freed.notify_all();
+    }
+}
+
 /// Baixa um link. Bloqueia até terminar; `h.cancel` + `h.children` param no meio.
 /// `work` é uma pasta só deste download (apagada no fim, com o que sobrar).
 pub fn run(job: &Job, t: &Tools, work: &Path, h: &Hooks, on: &(dyn Fn(Event) + Sync)) -> Result<Done, String> {
@@ -799,6 +837,11 @@ fn run_inner(job: &Job, t: &Tools, work: &Path, h: &Hooks, on: &(dyn Fn(Event) +
             let (mode, args) = web_args(&info, &f, &tmp, &t.encoder);
             // já é .mp4 H.264 + AAC: só reorganiza (índice no começo), leva um segundo
             let label = if mode == "encode" { "web" } else { "remux" };
+            // converter é pesado: um por vez. Reorganizar é rápido e não espera.
+            let _turn = if mode == "encode" {
+                let wait = || on(Event::Step(Step { stage: "web-wait".into(), p: 0.0, done: 0, total: 0, speed: 0.0, eta: None }));
+                Some(WEB_LINE.enter(h.cancel, wait).ok_or("cancelled")?)
+            } else { None };
             on(Event::Step(Step { stage: label.into(), p: 0.0, done: 0, total: 0, speed: 0.0, eta: None }));
             let progress = |tk: &Tick| on(Event::Step(Step { stage: label.into(), p: tk.p, done: 0, total: 0, speed: tk.speed, eta: tk.eta }));
             let hh = Hooks { id: h.id, children: h.children, cancel: h.cancel, progress: &progress, log: h.log, started: h.started };
@@ -1100,5 +1143,51 @@ mod tests {
         assert_eq!(free_path(&d, "Clip", "mp4"), d.join("Clip (2).mp4"));
         assert_eq!(free_path(&d, " . ", "mp4"), d.join("video.mp4"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::time::Duration;
+
+    #[test]
+    fn one_at_a_time_in_order() {
+        let line = Line1::new();
+        let no = AtomicBool::new(false);
+        let (now, max, waited) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        let order = Mutex::new(Vec::new());
+        std::thread::scope(|sc| {
+            for i in 0..4 {
+                let (line, no, now, max, waited, order) = (&line, &no, &now, &max, &waited, &order);
+                sc.spawn(move || {
+                    let _t = line.enter(no, || { waited.fetch_add(1, Ordering::SeqCst); }).unwrap();
+                    max.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    order.lock().unwrap().push(i);
+                    std::thread::sleep(Duration::from_millis(120));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                });
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        });
+        assert_eq!(max.load(Ordering::SeqCst), 1);
+        assert_eq!(waited.load(Ordering::SeqCst), 3);
+        assert_eq!(*order.lock().unwrap(), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn cancelled_while_waiting_frees_the_line() {
+        let line = Line1::new();
+        let (no, yes) = (AtomicBool::new(false), AtomicBool::new(false));
+        let first = line.enter(&no, || {}).unwrap();
+        std::thread::scope(|sc| {
+            let w = sc.spawn(|| line.enter(&yes, || {}).is_none());
+            std::thread::sleep(Duration::from_millis(50));
+            yes.store(true, Ordering::SeqCst);
+            assert!(w.join().unwrap());
+        });
+        drop(first);
+        assert!(line.enter(&no, || panic!("não devia esperar")).is_some());
     }
 }
