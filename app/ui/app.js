@@ -1174,12 +1174,27 @@
     V.want = { q, t, max, out, cfg: pvCfg(q) }; pvSt[side].busy = true;
     if (!V.busy) viewPump(side);
   }
+  // quadro direto do servidor local (HTTP); se não der, pelo IPC como antes
+  async function viewFrame(a) {
+    if (!VW.noHttp) {
+      let r = null;
+      try {
+        VW.url = VW.url || await inv('view_url');
+        r = await fetch(`${VW.url}?${encodeURIComponent(JSON.stringify(a))}`, { cache: 'no-store' });
+        if (r.ok) return await r.arrayBuffer();
+      } catch { VW.noHttp = true; }
+      // erro do motor (no-viewer etc.): quem chamou trata
+      if (r && r.status === 500) throw new Error(await r.text());
+      VW.noHttp = true;
+    }
+    return inv('view_frame', a);
+  }
   async function viewPump(side) {
     const V = VW[side]; const w = V.want; V.want = null;
     if (!w) return;
     V.busy = true; const t0 = performance.now();
     try {
-      const buf = await inv('view_frame', { id: w.q.id, cfg: w.cfg, t: w.t, output: w.out, max: w.max });
+      const buf = await viewFrame({ id: w.q.id, cfg: w.cfg, t: w.t, output: w.out, max: w.max });
       w.q.viewErr = 0;
       const dv = new DataView(buf); const fw = dv.getUint32(0, true); const fh = dv.getUint32(4, true);
       const fr = $(w.out ? '#frame' : '#frameIn');
@@ -1344,7 +1359,7 @@
   function renderTimeline() {
     placeHead();
     tl.classList.toggle('zoomed', S.zoom > 1.001);
-    drawWave(); renderTrim(); renderScroll();
+    drawWave(); renderTrim(true); renderScroll();
   }
   /* régua de timecode em cima da linha do tempo: marcas em intervalos "redondos" que mudam com o zoom */
   const ruler = $('#ruler');
@@ -1382,11 +1397,13 @@
     g.globalAlpha = 1;
   }
   // agulha: com zoom ela ocupa a largura do quadro, para ver em qual quadro está
+  // só estes 3 usam --t/--fw: gravar no pai fazia todos os cortes serem recalculados a cada quadro
+  const headEls = [tl.querySelector('.played'), tl.querySelector('.head'), ruler.querySelector('.rhead')]; let headFw = ''; let tlW = tl.clientWidth;
+  new ResizeObserver(() => { tlW = tl.clientWidth; placeHead(); }).observe(tl);
   function placeHead() {
     const q = selItem(); const w = q ? S.zoom / framesOf(q) : 0;
-    tl.style.setProperty('--t', vis(S.t) * 100 + '%');
-    ruler.style.setProperty('--t', vis(S.t) * 100 + '%');
-    tl.style.setProperty('--fw', w * tl.clientWidth >= 4 ? w * 100 + '%' : '0px');
+    const x = vis(S.t) * 100 + '%'; headEls.forEach((e) => e.style.setProperty('--t', x));
+    const fw = w * tlW >= 4 ? w * 100 + '%' : '0px'; if (fw !== headFw) { headFw = fw; headEls[1].style.setProperty('--fw', fw); }
   }
   const tlWheel = (e) => {
     const q = selItem(); if (!q || q.src.isImage) return;
@@ -1522,11 +1539,11 @@
       q.cutSel = i;
       const goEdge = () => { const c = q.cuts[i]; setT((k === 'a' ? c[0] : c[1] - 1 / fr) / d); };
       dragPtr(tl, e, (ev) => {
-        if (!moved && Math.abs(ev.clientX - x0) < 3) return; moved = true;
+        if (!moved && Math.abs(ev.clientX - x0) < 3) return; const first = !moved; moved = true;
         const t = snapT(q, at(ev)); const c = q.cuts[i];
         const lo = i > 0 ? q.cuts[i - 1][1] : 0; const hi = i < q.cuts.length - 1 ? q.cuts[i + 1][0] : d;
         if (k === 'a') c[0] = clamp(t, lo, c[1] - 1 / fr); else c[1] = clamp(t + 1 / fr, c[0] + 1 / fr, hi);
-        renderTrim(); goEdge();
+        if (first) renderTrim(); else moveTrim(q, i); goEdge();
       }, () => { if (moved) setCuts(q, q.cuts); else { renderTrim(); goEdge(); } });
       return;
     }
@@ -1569,7 +1586,8 @@
     if (cs.length === 1 && cs[0][0] < 0.5 / fr && cs[0][1] > d - 0.5 / fr) cs = [];
     q.cuts = cs.length ? cs : null;
     q.cutSel = sel ? Math.max(0, cs.findIndex((c) => c[0] <= sel[0] + 0.0005 && c[1] >= sel[1] - 0.0005)) : Math.min(q.cutSel || 0, Math.max(0, cs.length - 1));
-    renderQueue(); renderPreview(); renderInspector(); renderScroll(); renderCutter();
+    // só a linha deste vídeo muda na fila (contagem, ordem e botão Renderizar não dependem dos cortes)
+    patchItem(q); renderFoot(); saveQueue(); renderPreview(); renderInspector(); renderScroll(); renderCutter();
   }
   function markTrim(k) {
     const q = selItem(); if (!q || q.src.isImage || q.status === 'running') return;
@@ -1591,11 +1609,27 @@
     else return;
     setCuts(q, cs);
   }
-  function renderTrim() {
+  // arrastando a borda: só mexe no que mudou (sem recriar os cortes nem a lista)
+  function moveTrim(q, i) {
+    const cs = q.cuts; const d = fullDur(q); const box = $('#trimBox'); const segs = box.querySelectorAll('.seg'); const cut = box.querySelectorAll('.cut');
+    const gaps = []; let prev = 0; cs.forEach(([a, b]) => { if (a > prev) gaps.push([prev, a]); prev = b; }); if (prev < d) gaps.push([prev, d]);
+    if (segs.length !== cs.length || cut.length !== gaps.length) { renderTrim(); return; }
+    const pc = (t) => (vis(t / d) * 100).toFixed(3) + '%'; const pw = (t) => (t / d * S.zoom * 100).toFixed(3) + '%';
+    const put = (el, a, b) => { const l = pc(a); const w = pw(b - a); if (el.style.left !== l) el.style.left = l; if (el.style.width !== w) el.style.width = w; };
+    const [a, b] = cs[i]; gaps.forEach(([x, y], k) => put(cut[k], x, y)); put(segs[i], a, b);
+    box.querySelector(`.edge.l[data-i="${i}"]`).style.left = pc(a); box.querySelector(`.edge.r[data-i="${i}"]`).style.left = pc(b);
+    $('#bIn').classList.toggle('set', a > 0.0005); $('#bOut').classList.toggle('set', b < d - 0.0005);
+    // timecode sendo digitado: não mexe na lista (igual ao renderCutList)
+    if (document.activeElement && document.activeElement.closest('#cutList .tcin')) return;
+    const row = $(`#cutList .cut-row[data-i="${i}"]`); if (!row) return;
+    row.querySelector('[data-k="a"]').value = cutTc(q, a); row.querySelector('[data-k="b"]').value = cutTc(q, b - 1 / frOf(q)); row.querySelector('.dur').textContent = fmtDur(b - a);
+  }
+  // `onlyView`: mudou só o zoom ou a posição da linha do tempo (a lista de cortes continua igual)
+  function renderTrim(onlyView) {
     const q = selItem(); const cs = cutsOf(q); const d = q ? fullDur(q) : 1; const box = $('#trimBox');
     tl.classList.toggle('trimmed', !!cs);
     $('#tlHint').hidden = !(S.cutter && q && !cs);
-    if (!cs) { box.innerHTML = ''; $('#bIn').classList.remove('set'); $('#bOut').classList.remove('set'); renderCutList(); if (S.plReady) renderPlayUi(); return; }
+    if (!cs) { box.innerHTML = ''; $('#bIn').classList.remove('set'); $('#bOut').classList.remove('set'); if (onlyView) return; renderCutList(); if (S.plReady) renderPlayUi(); return; }
     const pc = (t) => (vis(t / d) * 100).toFixed(3) + '%'; const pw = (t) => (t / d * S.zoom * 100).toFixed(3) + '%'; const sel = clamp(q.cutSel || 0, 0, cs.length - 1);
     // fora dos trechos escurece; cada trecho em amarelo com as bordas de arrastar
     const gaps = []; let prev = 0;
@@ -1604,6 +1638,7 @@
       + cs.map(([a, b], i) => `<div class="seg ${i === sel && cs.length > 1 ? 'sel' : ''}" style="left:${pc(a)};width:${pw(b - a)}">${cs.length > 1 ? `<small>${i + 1}</small>` : ''}</div>
         <b class="edge l" data-edge="a" data-i="${i}" style="left:${pc(a)}" title="${esc(L.edgeIn)}"></b><b class="edge r" data-edge="b" data-i="${i}" style="left:${pc(b)}" title="${esc(L.edgeOut)}"></b>`).join('');
     $('#bIn').classList.toggle('set', cs[sel][0] > 0.0005); $('#bOut').classList.toggle('set', cs[sel][1] < d - 0.0005);
+    if (onlyView) return;
     renderCutList(); if (S.plReady) renderPlayUi();
   }
   $('#bIn').onclick = () => markTrim('a'); $('#bOut').onclick = () => markTrim('b'); $('#bCut').onclick = newCut;
@@ -3048,10 +3083,19 @@
     });
     DL.tab = 'active'; dlSave(); dlRender(); dlPump();
   }
+  // convertendo (ou esperando a vez) não usa a internet: não ocupa vaga de download, até um limite para não encher o disco
+  const DL_HOLD = 3; const DL_HOLD_BYTES = 12e9;
+  const dlConv = (it) => !!it.step && ['web', 'web-wait', 'gif'].includes(it.step.stage);
   function dlPump() {
     if (!DL.tools || !DL.tools.ytdlp || DL.setup || DL.updating) return;
     const waiting = DL.list.filter((it) => it.status === 'wait').reverse();
-    while (DL.running < DL_MAX && waiting.length) dlRun(waiting.shift());
+    while (waiting.length) {
+      const run = DL.list.filter((it) => it.status === 'run'); const held = run.filter(dlConv);
+      if (run.length - held.length >= DL_MAX) break;
+      if (run.length >= DL_MAX + DL_HOLD) break;
+      if (run.length >= DL_MAX && held.reduce((s, it) => s + (it.raw || 0), 0) >= DL_HOLD_BYTES) break;
+      dlRun(waiting.shift());
+    }
   }
   async function dlRun(it) {
     const set = dlSet();
@@ -4678,9 +4722,11 @@
     });
     on('dl-event', (p) => {
       const it = DL.list.find((x) => x.id === p.id); if (!it || it.status !== 'run') return;
+      const was = dlConv(it);
       if (p.meta) it.meta = Object.assign({}, it.meta, p.meta);
-      if (p.step) it.step = p.step;
+      if (p.step) { it.step = p.step; if (p.step.total && (p.step.stage === 'download' || dlConv(it))) it.raw = Math.max(it.raw || 0, p.step.total); }
       dlPatch(it);
+      if (!was && dlConv(it)) dlPump();
     });
     on('dl-login', dlLoginDone);
     // links da extensão do navegador: escuta primeiro, depois pega os que chegaram antes da tela abrir

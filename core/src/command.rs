@@ -610,7 +610,7 @@ pub fn explain(err: &str) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decode {
     /// Tudo na placa: NVDEC decodifica, a escala e a conversão de 10→8-bit rodam na GPU (scale_cuda).
-    /// Só baixa para a CPU o que a GPU não faz (girar, HDR → Rec. 709).
+    /// Só baixa para a CPU o que a GPU não faz (HDR → Rec. 709).
     Gpu,
     /// NVDEC decodifica e o FFmpeg traz os quadros para a CPU sozinho (modo antigo).
     Hw,
@@ -638,8 +638,8 @@ fn input_args(info: &MediaInfo, enc: &Encoder, dec: Decode) -> Vec<String> {
     a
 }
 
-/// Filtros do modo [`Decode::Gpu`]: escala e formato na placa; girar e HDR baixam para a CPU.
-/// Sem girar e sem HDR, o quadro nunca sai da GPU (NVDEC → scale_cuda → NVENC).
+/// Filtros do modo [`Decode::Gpu`]: escala, formato e giro na placa; só o HDR baixa para a CPU.
+/// Sem HDR, o quadro nunca sai da GPU (NVDEC → scale_cuda → NVENC).
 pub fn gpu_filters(info: &MediaInfo, p: &Preset) -> Vec<String> {
     let Some(v) = info.video.as_ref() else { return vec![] };
     let mut f = Vec::new();
@@ -658,13 +658,20 @@ pub fn gpu_filters(info: &MediaInfo, p: &Preset) -> Vec<String> {
     if (pw, ph) != (cw, ch) || gpu_fmt != src_fmt {
         f.push(format!("scale_cuda=w={pw}:h={ph}:format={gpu_fmt}"));
     }
-    if rot != 0 || hdr {
+    // Girar na placa: mesmo resultado do transpose da CPU, bit a bit, sem tirar o quadro da GPU.
+    // (FFmpeg sem o filtro: esta tentativa falha e o render passa para o modo `Hw`, que gira na CPU.)
+    match rot {
+        90 => f.push("transpose_cuda=clock".into()),
+        180 => f.push("transpose_cuda=reversal".into()),
+        270 => f.push("transpose_cuda=cclock".into()),
+        _ => {}
+    }
+    if hdr {
         f.push(format!("hwdownload,format={gpu_fmt}"));
-        match rot { 90 => f.push("transpose=clock".into()), 180 => f.push("hflip,vflip".into()), 270 => f.push("transpose=cclock".into()), _ => {} }
-        if hdr { f.extend(hdr_chain(v)); }
+        f.extend(hdr_chain(v));
     }
     if p.fps.conform { let (n, d) = p.fps_rational(); f.push(format!("fps={n}/{d}")); }
-    if rot != 0 || hdr { f.push(format!("scale=threads=0,format={}", if out10 { "p010le" } else { "nv12" })); }
+    if hdr { f.push(format!("scale=threads=0,format={}", if out10 { "p010le" } else { "nv12" })); }
     f
 }
 
@@ -1000,7 +1007,7 @@ mod tests {
         assert!(gpu_reads_422("NVIDIA GeForce RTX 5070 Ti") && !gpu_reads_422("NVIDIA GeForce RTX 3070") && !gpu_reads_422("NVIDIA GeForce GTX 1050"));
         // Na RTX 50 converte 4:2:2 → 4:2:0 na placa
         let s = build(&i, &{ let mut p = preset("iphone-4k60"); p.bits = 10; p }, &Encoder::Nvenc, Path::new("o.mp4")).args.join(" ");
-        assert!(s.contains("-vf scale_cuda=w=3840:h=2160:format=p010,hwdownload,format=p010,transpose=cclock"), "{s}");
+        assert!(s.contains("-vf scale_cuda=w=3840:h=2160:format=p010,transpose_cuda=cclock"), "{s}");
         let mut p = preset("iphone-4k60"); p.bits = 10; p.codec = "h265".into();
         let s = build_mode(&i, &p, &Encoder::Nvenc, Path::new("o.mp4"), Decode::Cpu).args.join(" ");
         assert!(!s.contains("hwaccel"), "{s}");
@@ -1021,7 +1028,7 @@ mod tests {
         i.video.as_mut().unwrap().bit_depth = 8;
         let s = build(&i, &preset("iphone-4k60"), &Encoder::Nvenc, Path::new("o.mp4")).args.join(" ");
         assert!(s.contains("-hwaccel cuda -hwaccel_output_format cuda"), "{s}");
-        assert!(s.contains("-vf hwdownload,format=nv12,transpose=clock,fps=60000/1001,scale=threads=0,format=nv12 "), "{s}");
+        assert!(s.contains("-vf transpose_cuda=clock,fps=60000/1001 "), "{s}");
         // Proxy 25% sem girar: tudo na GPU, sem hwdownload.
         let mut flat = iphone(0, "");
         flat.video.as_mut().unwrap().bit_depth = 8;
@@ -1031,11 +1038,11 @@ mod tests {
         assert!(!s.contains("hwdownload"), "{s}");
         // Proxy vertical: escala antes de girar (960x540 deitado → 540x960 em pé).
         let s = build(&i, &px, &Encoder::Nvenc, Path::new("o.mp4")).args.join(" ");
-        assert!(s.contains("scale_cuda=w=960:h=540:format=nv12,hwdownload,format=nv12,transpose=clock"), "{s}");
+        assert!(s.contains("scale_cuda=w=960:h=540:format=nv12,transpose_cuda=clock"), "{s}");
         // HDR 10-bit → 8-bit Rec. 709: mantém p010 até o tone mapping.
         let mut hp = preset("iphone-4k60"); hp.hdr_to_sdr = true;
         let s = build(&iphone(90, "HLG"), &hp, &Encoder::Nvenc, Path::new("o.mp4")).args.join(" ");
-        assert!(s.contains("-vf hwdownload,format=p010,transpose=clock,zscale="), "{s}");
+        assert!(s.contains("-vf transpose_cuda=clock,hwdownload,format=p010,zscale="), "{s}");
         assert!(s.contains("fps=60000/1001,scale=threads=0,format=nv12 "), "{s}");
         // CPU não usa nada disso.
         let s = build(&i, &preset("iphone-4k60"), &Encoder::Cpu { preset: "ultrafast".into() }, Path::new("o.mp4")).args.join(" ");

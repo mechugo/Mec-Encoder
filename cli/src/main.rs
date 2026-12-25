@@ -368,7 +368,7 @@ fn cmd_convert(o: Opts) -> i32 {
                     out.live(&format!("  {:>3}%  {:.1}x  {}  {}", (t.p * 100.0).round(), t.speed, t.eta.map(|x| format!("faltam {}", fmt_dur(x))).unwrap_or_default(), t.mode));
                 };
                 let started = |_: &Path| {};
-                let h = Hooks { id: i as u64, children: &children, cancel: &cancel, progress: &progress, log: &log, started: &started };
+                let h = Hooks { id: i as u64, children: &children, cancel: &cancel, progress: &progress, log: &log, started: &started, finished: &|_| {} };
                 match render::render_cuts(&e, &info, &preset, &nm, &o.trim, o.join, &h) {
                     Ok(d) => {
                         let mut deleted = false;

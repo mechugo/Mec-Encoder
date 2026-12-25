@@ -45,14 +45,17 @@ typedef int sock_t;
 #include <libavutil/channel_layout.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/avstring.h>
+#include <libavutil/cpu.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define RATE 48000
 #define FADE 144 /* 3 ms nas emendas dos cortes, sem estalo */
 
 static volatile long play_gen = 0;
+volatile long play_live = 0; /* transmissões abertas: o mecview para a leitura antecipada enquanto toca */
 static char play_token[40];
 static sock_t listener = BADSOCK;
 
@@ -61,6 +64,14 @@ static long gen_next(void) {
     return InterlockedIncrement(&play_gen);
 #else
     return __sync_add_and_fetch(&play_gen, 1);
+#endif
+}
+
+static void live_add(int d) {
+#ifdef _WIN32
+    if (d > 0) InterlockedIncrement(&play_live); else InterlockedDecrement(&play_live);
+#else
+    __sync_add_and_fetch(&play_live, d);
 #endif
 }
 
@@ -125,11 +136,14 @@ typedef struct {
     AVFilterGraph *vg; AVFilterContext *vsrc, *vsink; int vgw, vgh, vgf;
     AVFilterGraph *ag; AVFilterContext *asrc, *asink; char alayout[96]; int arate, afmt;
     AVFilterGraph *tg; AVFilterContext *tsrc, *tsink; /* velocidade (atempo) */
+    /* para reaproveitar no próximo play (src_take / src_keep) */
+    char *path, *vdesc; int64_t stamp; int khw, kau, bad;
 } Src;
 
 static enum AVPixelFormat src_pick(AVCodecContext *ctx, const enum AVPixelFormat *fmts) {
-    Src *s = ctx->opaque;
-    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++) if (s && *p == s->hwfmt) return *p;
+    /* opaque = formato da placa (não aponta para o Src, que muda de lugar quando é reaproveitado) */
+    enum AVPixelFormat want = (enum AVPixelFormat)(intptr_t)ctx->opaque;
+    for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++) if (*p == want) return *p;
     for (const enum AVPixelFormat *p = fmts; *p != AV_PIX_FMT_NONE; p++) {
         const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(*p);
         if (d && !(d->flags & AV_PIX_FMT_FLAG_HWACCEL)) return *p;
@@ -142,6 +156,75 @@ static void src_close(Src *s) {
     avcodec_free_context(&s->vdec); avcodec_free_context(&s->adec);
     avformat_close_input(&s->fmt);
     av_buffer_unref(&s->hwdev);
+    av_freep(&s->path); av_freep(&s->vdesc);
+}
+
+/* O último vídeo fica aberto (arquivo, decodificador e filtro prontos) para o próximo clique começar
+   antes. Cada Src está ou aqui ou num Job, nunca nos dois. pstop fecha tudo (o app precisa apagar o arquivo). */
+#define KEEP 1
+static Src kept[KEEP];
+static unsigned long long kept_at[KEEP], kept_tick;
+static long keep_from = 0; /* plays até esta geração não são guardados (houve pstop depois deles) */
+static volatile long kept_lock = 0;
+static void keep_lock(void) {
+#ifdef _WIN32
+    while (InterlockedCompareExchange(&kept_lock, 1, 0)) Sleep(0);
+#else
+    while (__sync_lock_test_and_set(&kept_lock, 1)) ;
+#endif
+}
+static void keep_unlock(void) {
+#ifdef _WIN32
+    InterlockedExchange(&kept_lock, 0);
+#else
+    __sync_lock_release(&kept_lock);
+#endif
+}
+
+/* data e tamanho do arquivo: se mudou, abre de novo */
+static int64_t file_stamp(const char *path) {
+#ifdef _WIN32
+    struct _stat64 st;
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    wchar_t *w = n > 0 ? av_malloc_array(n, sizeof *w) : NULL;
+    if (!w) return -1;
+    MultiByteToWideChar(CP_UTF8, 0, path, -1, w, n);
+    int r = _wstat64(w, &st);
+    av_free(w);
+#else
+    struct stat st;
+    int r = stat(path, &st);
+#endif
+    return r ? -1 : (int64_t)((uint64_t)st.st_mtime * 1000003u ^ (uint64_t)st.st_size);
+}
+
+static int src_take(Src *s, const char *path, int64_t stamp, int hw, int audio) {
+    int ok = 0;
+    if (stamp == -1) return 0;
+    keep_lock();
+    for (int i = 0; i < KEEP && !ok; i++) {
+        Src *k = &kept[i];
+        if (!k->fmt || k->khw != hw || k->kau != audio || k->stamp != stamp || strcmp(k->path, path)) continue;
+        *s = *k; memset(k, 0, sizeof *k); ok = 1;
+    }
+    keep_unlock();
+    return ok;
+}
+
+static void src_keep(Src *s, long gen) {
+    Src old = { 0 };
+    avfilter_graph_free(&s->ag);
+    avfilter_graph_free(&s->tg); /* flush_tempo olha s->tg mesmo em 1x */
+    keep_lock();
+    if (gen <= keep_from) old = *s;
+    else {
+        int k = 0;
+        for (int i = 0; i < KEEP; i++) { if (!kept[i].fmt) { k = i; break; } if (kept_at[i] < kept_at[k]) k = i; }
+        old = kept[k]; kept[k] = *s; kept_at[k] = ++kept_tick;
+    }
+    keep_unlock();
+    memset(s, 0, sizeof *s);
+    src_close(&old);
 }
 
 /* A placa preparada uma vez só e reaproveitada em todo play: criar o dispositivo custava ~0,2 s a cada
@@ -164,8 +247,16 @@ static AVBufferRef *hw_device(int slot, enum AVHWDeviceType type) {
     return r;
 }
 
+/* H.264 acima de 1080p com processador forte (16+ threads): a CPU lê ~3x mais rápido que a placa. */
+int h264_na_cpu(const AVCodecParameters *p) {
+    return p->codec_id == AV_CODEC_ID_H264 && (int64_t)p->width * p->height > 1920 * 1088 && av_cpu_count() >= 16;
+}
+
 static int src_open(Src *s, const char *path, int hw, int want_audio) {
+    int64_t stamp = file_stamp(path);
     memset(s, 0, sizeof *s);
+    if (src_take(s, path, stamp, hw, want_audio)) return 0;
+    s->path = av_strdup(path); s->stamp = stamp; s->khw = hw; s->kau = want_audio;
     s->vs = s->as = -1; s->hwfmt = AV_PIX_FMT_NONE;
     if (avformat_open_input(&s->fmt, path, NULL, NULL) < 0) return -1;
     if (avformat_find_stream_info(s->fmt, NULL) < 0) return -1;
@@ -182,8 +273,8 @@ static int src_open(Src *s, const char *path, int hw, int want_audio) {
         s->vdec = avcodec_alloc_context3(c);
         avcodec_parameters_to_context(s->vdec, st->codecpar);
         s->vdec->pkt_timebase = st->time_base;
-        s->vdec->opaque = s; s->vdec->get_format = src_pick;
-        if (hw) {
+        s->vdec->get_format = src_pick;
+        if (hw && !h264_na_cpu(st->codecpar)) {
 #ifdef _WIN32
             const char *names[] = { "d3d11va", "cuda", NULL };
 #else
@@ -202,6 +293,7 @@ static int src_open(Src *s, const char *path, int hw, int want_audio) {
                 }
             }
         }
+        s->vdec->opaque = (void *)(intptr_t)s->hwfmt;
         s->vdec->thread_count = s->hwfmt != AV_PIX_FMT_NONE ? 1 : 0;
         if (avcodec_open2(s->vdec, c, NULL) < 0) return -1;
         s->vtb = st->time_base;
@@ -245,6 +337,7 @@ static int vgraph(Src *s, const AVFrame *f, const char *desc) {
     r = avfilter_graph_parse_ptr(s->vg, full, &i, &o, NULL);
     av_free(full); avfilter_inout_free(&i); avfilter_inout_free(&o);
     if (r >= 0) r = avfilter_graph_config(s->vg, NULL);
+    av_free(s->vdesc); s->vdesc = av_strdup(desc);
     s->vgw = f->width; s->vgh = f->height; s->vgf = f->format;
     return r;
 }
@@ -255,7 +348,7 @@ static int agraph(Src *s, const AVFrame *f) {
     avfilter_graph_free(&s->ag);
     s->ag = avfilter_graph_alloc();
     if (f->ch_layout.nb_channels) av_channel_layout_describe(&f->ch_layout, lay, sizeof lay);
-    snprintf(args, sizeof args, "time_base=1/%d:sample_rate=%d:sample_fmt=%s:channel_layout=%s", f->sample_rate, f->sample_rate, av_get_sample_fmt_name(f->format), lay);
+    snprintf(args, sizeof args, "time_base=%d/%d:sample_rate=%d:sample_fmt=%s:channel_layout=%s", s->atb.num, s->atb.den, f->sample_rate, av_get_sample_fmt_name(f->format), lay);
     int r = avfilter_graph_create_filter(&s->asrc, avfilter_get_by_name("abuffer"), "in", args, NULL, s->ag);
     if (r >= 0) r = avfilter_graph_create_filter(&s->asink, avfilter_get_by_name("abuffersink"), "out", NULL, NULL, s->ag);
     if (r < 0) return r;
@@ -402,7 +495,7 @@ static int on_video(Job *j, AVFrame *f) {
     int r = f->hw_frames_ctx ? av_hwframe_transfer_data(sw, f, 0) : av_frame_ref(sw, f);
     if (r < 0) note(j, f->hw_frames_ctx ? "copia da placa falhou" : "quadro invalido", r, t);
     if (r >= 0 && f->hw_frames_ctx) av_frame_copy_props(sw, f);
-    if (r >= 0 && (!s->vg || s->vgw != sw->width || s->vgh != sw->height || s->vgf != sw->format)) { r = vgraph(s, sw, j->vf); if (r < 0) note(j, "filtro de imagem nao abriu", r, t); }
+    if (r >= 0 && (!s->vg || s->vgw != sw->width || s->vgh != sw->height || s->vgf != sw->format || !s->vdesc || strcmp(s->vdesc, j->vf))) { r = vgraph(s, sw, j->vf); if (r < 0) note(j, "filtro de imagem nao abriu", r, t); }
     if (r >= 0) { r = av_buffersrc_add_frame_flags(s->vsrc, sw, AV_BUFFERSRC_FLAG_KEEP_REF); if (r < 0) note(j, "filtro recusou o quadro", r, t); }
     if (r >= 0) { r = av_buffersink_get_frame(s->vsink, yuv); if (r < 0 && r != AVERROR(EAGAIN)) note(j, "filtro nao devolveu o quadro", r, t); }
     if (r >= 0) { send_video(j, yuv, j->obase + (FFMAX(t, j->a) - j->a) / j->rate, t); j->vsent++; }
@@ -439,12 +532,20 @@ static int on_audio(Job *j, AVFrame *f) {
     return past;
 }
 
+static int read_failed(Src *s, int r) {
+    return r != AVERROR_EOF || (s->fmt->pb && s->fmt->pb->error < 0 && s->fmt->pb->error != AVERROR_EOF);
+}
+
 /* Um trecho para frente, de a até b (segundos do arquivo). */
 static void play_part(Job *j) {
     Src *s = &j->src;
     int need_v = s->vs >= 0, need_a = s->as >= 0 && s->adec;
     int64_t ts = av_rescale_q((int64_t)(j->a * AV_TIME_BASE) + s->start, AV_TIME_BASE_Q, s->fmt->streams[s->vs >= 0 ? s->vs : s->as]->time_base);
-    av_seek_frame(s->fmt, s->vs >= 0 ? s->vs : s->as, ts, AVSEEK_FLAG_BACKWARD);
+    if (av_seek_frame(s->fmt, s->vs >= 0 ? s->vs : s->as, ts, AVSEEK_FLAG_BACKWARD) < 0) {
+        /* o arquivo pode ter vindo de um play anterior, parado em outro ponto: volta ao começo e não guarda */
+        s->bad = 1;
+        avformat_seek_file(s->fmt, -1, INT64_MIN, s->start, INT64_MAX, 0);
+    }
     if (s->vdec) avcodec_flush_buffers(s->vdec);
     if (s->adec) avcodec_flush_buffers(s->adec);
     avfilter_graph_free(&s->ag);
@@ -457,6 +558,8 @@ static void play_part(Job *j) {
         if (!eof) {
             int r = av_read_frame(s->fmt, pkt);
             if (r < 0) {
+                /* erro de leitura (disco desconectado etc.) não é fim de arquivo: não reaproveita este arquivo aberto */
+                if (read_failed(s, r)) { s->bad = 1; note(j, "leitura do arquivo", r, 0); }
                 eof = 1;
                 if (need_v) avcodec_send_packet(s->vdec, NULL);
                 if (need_a) avcodec_send_packet(s->adec, NULL);
@@ -512,7 +615,8 @@ static void play_back(Job *j) {
         int eof = 0, done = 0;
         while (!done && alive(j)) {
             if (!eof) {
-                if (av_read_frame(s->fmt, pkt) < 0) { eof = 1; avcodec_send_packet(s->vdec, NULL); }
+                int rr = av_read_frame(s->fmt, pkt);
+                if (rr < 0) { if (read_failed(s, rr)) s->bad = 1; eof = 1; avcodec_send_packet(s->vdec, NULL); }
                 else { if (pkt->stream_index == s->vs) avcodec_send_packet(s->vdec, pkt); av_packet_unref(pkt); }
             }
             for (;;) {
@@ -526,7 +630,7 @@ static void play_back(Job *j) {
                     AVFrame *sw = av_frame_alloc(), *yuv = av_frame_alloc();
                     int e = f->hw_frames_ctx ? av_hwframe_transfer_data(sw, f, 0) : av_frame_ref(sw, f);
                     if (e >= 0 && f->hw_frames_ctx) av_frame_copy_props(sw, f);
-                    if (e >= 0 && (!s->vg || s->vgw != sw->width || s->vgh != sw->height || s->vgf != sw->format)) e = vgraph(s, sw, j->vf);
+                    if (e >= 0 && (!s->vg || s->vgw != sw->width || s->vgh != sw->height || s->vgf != sw->format || !s->vdesc || strcmp(s->vdesc, j->vf))) e = vgraph(s, sw, j->vf);
                     if (e >= 0) e = av_buffersrc_add_frame_flags(s->vsrc, sw, AV_BUFFERSRC_FLAG_KEEP_REF);
                     if (e >= 0) e = av_buffersink_get_frame(s->vsink, yuv);
                     av_frame_free(&sw);
@@ -573,7 +677,7 @@ static void *serve_one(void *arg) {
     }
     av_free(token);
     Job *j = av_mallocz(sizeof *j);
-    j->sock = c; j->gen = gen_next();
+    j->sock = c; j->gen = gen_next(); live_add(1);
     char *path = query_get(q, "path"), *parts = query_get(q, "parts"), *vf = query_get(q, "vf");
     char *hw = query_get(q, "hw"), *rate = query_get(q, "rate"), *dir = query_get(q, "dir"), *audio = query_get(q, "audio");
     j->vf = vf ? vf : av_strdup("");
@@ -584,7 +688,8 @@ static void *serve_one(void *arg) {
     setsockopt(c, SOL_SOCKET, SO_SNDBUF, (const char *)&bufsz, sizeof bufsz);
     int one = 1;
     setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
-    if (!path || src_open(&j->src, path, hw && atoi(hw), !back && (!audio || atoi(audio))) < 0) {
+    int aberto = path && src_open(&j->src, path, hw && atoi(hw) ? 1 : 0, !back && (!audio || atoi(audio))) >= 0;
+    if (!aberto) {
         const char *e = "HTTP/1.1 500 Error\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send_all(c, e, strlen(e));
     } else if (send_all(c, ok, strlen(ok)) == 0) {
@@ -613,7 +718,9 @@ static void *serve_one(void *arg) {
         }
         if (alive(j)) send_packet(j, 3, NULL, 0);
     }
-    src_close(&j->src);
+    /* play com aviso de erro não é guardado: o próximo abre tudo de novo */
+    if (aberto && !j->notes && !j->src.bad) src_keep(&j->src, j->gen); else src_close(&j->src);
+    live_add(-1);
     av_free(path); av_free(parts); av_free(j->vf); av_free(hw); av_free(rate); av_free(dir); av_free(audio);
     av_free(j->buf);
     CLOSESOCK(c);
@@ -654,5 +761,22 @@ void play_serve(void) {
     fflush(stdout);
 }
 
-/* Para a transmissão atual (pausou). */
-void play_stop(void) { gen_next(); }
+/* Solta o arquivo guardado, se for este. */
+void play_drop(const char *path) {
+    Src old = { 0 };
+    keep_lock();
+    for (int i = 0; i < KEEP; i++)
+        if (kept[i].fmt && !strcmp(kept[i].path, path)) { old = kept[i]; memset(&kept[i], 0, sizeof kept[i]); break; }
+    keep_unlock();
+    src_close(&old);
+}
+
+/* Para a transmissão atual e solta os arquivos guardados. */
+void play_stop(void) {
+    Src old[KEEP];
+    keep_lock();
+    keep_from = gen_next();
+    memcpy(old, kept, sizeof old); memset(kept, 0, sizeof kept);
+    keep_unlock();
+    for (int i = 0; i < KEEP; i++) src_close(&old[i]);
+}

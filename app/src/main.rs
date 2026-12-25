@@ -7,9 +7,9 @@ mod update;
 mod viewer;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -45,12 +45,11 @@ pub struct AppState {
     engine: Arc<Engine>,
     items: Mutex<HashMap<u64, Arc<MediaInfo>>>,
     next_id: AtomicU64,
-    /// ffmpeg rodando, por vídeo (pode ter mais de um ao mesmo tempo).
-    children: Arc<Mutex<HashMap<u64, Child>>>,
-    cancel: Arc<AtomicBool>,
+    /// Renders em andamento: (id, processos, cancelar). Cada um tem os seus, para parar um sem mexer nos outros.
+    jobs: Mutex<Vec<(u64, Children, Arc<AtomicBool>)>>,
     latest: Mutex<Option<update::Latest>>,
     /// Arquivos sendo gravados agora (por vídeo). Se o app fechar no meio, são apagados.
-    partial: Mutex<HashMap<u64, PathBuf>>,
+    partial: Mutex<HashMap<u64, Vec<PathBuf>>>,
     /// Pastas vigiadas (vêm das configurações).
     watch: Mutex<Vec<WatchDir>>,
     /// O que as pastas vigiadas já viram (não converte de novo) e os arquivos que o app gravou.
@@ -297,15 +296,13 @@ fn automation_info(app: AppHandle) -> Value {
     json!({ "jobsDir": jobs_dir(&app), "cli": cli })
 }
 
-/// Anota (ou tira) o arquivo que está sendo gravado, em rendering.json, para apagar o que ficar pela metade.
-fn track(app: &AppHandle, id: u64, out: Option<PathBuf>) {
+/// Anota (ou tira) os arquivos que estão sendo gravados para o vídeo `id`, em rendering.json, para apagar o que ficar pela metade.
+fn track(app: &AppHandle, id: u64, edit: impl FnOnce(&mut Vec<PathBuf>)) {
     let state = app.state::<AppState>();
     let mut m = state.partial.lock().unwrap();
-    match out {
-        Some(p) => { state.seen.lock().unwrap().files.insert(p.clone()); m.insert(id, p); }
-        None => { m.remove(&id); }
-    }
-    let list: Vec<&PathBuf> = m.values().collect();
+    edit(m.entry(id).or_default());
+    m.retain(|_, v| !v.is_empty());
+    let list: Vec<&PathBuf> = m.values().flatten().collect();
     let _ = std::fs::write(store::dir(app).join("rendering.json"), serde_json::to_string(&list).unwrap_or_default());
 }
 
@@ -352,6 +349,33 @@ fn jpeg(ffmpeg: &PathBuf, args: Vec<String>) -> Result<String, String> {
     Ok(format!("data:image/jpeg;base64,{}", b64(&out.stdout)))
 }
 
+/// Roda `f` em vários itens ao mesmo tempo (até `workers`) e devolve na mesma ordem.
+fn par_map<T: Sync, R: Send>(items: &[T], workers: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let out: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..workers.min(items.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(x) = items.get(i) else { break };
+                let r = f(x);
+                *out[i].lock().unwrap() = Some(r);
+            });
+        }
+    });
+    out.into_iter().map(|m| m.into_inner().unwrap().expect("par_map")).collect()
+}
+
+/// Miniaturas da fila, 3 por vez; cada uma vai para a tela assim que fica pronta.
+fn make_thumbs(app: &AppHandle, ffmpeg: &PathBuf, items: &[(u64, Arc<MediaInfo>)]) {
+    par_map(items, 3, |(id, info)| {
+        let t = (info.duration / 3.0).min(1.0);
+        if let Ok(thumb) = jpeg(ffmpeg, command::preview_args(info, &Preset::default(), t, false, 160)) {
+            let _ = app.emit("item-thumb", json!({ "id": id, "thumb": thumb }));
+        }
+    });
+}
+
 fn item(state: &AppState, id: u64) -> Result<Arc<MediaInfo>, String> {
     state.items.lock().unwrap().get(&id).cloned().ok_or_else(|| "unknown item".to_string())
 }
@@ -371,28 +395,25 @@ fn add_paths(app: AppHandle, paths: Vec<PathBuf>, origin: Option<Value>) {
         let _ = app.emit("scan-start", json!({ "count": found.len() }));
         let mut added = Vec::new();
         let mut errors = Vec::new();
-        for f in found {
-            let file = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match probe::probe(&ffprobe, &f.path) {
-                Ok(info) => {
-                    let id = state.next_id.fetch_add(1, Ordering::SeqCst);
-                    let info = Arc::new(info);
-                    state.items.lock().unwrap().insert(id, info.clone());
-                    let _ = app.emit("item-added", json!({ "id": id, "path": f.path, "file": file, "dir": f.dir, "info": &*info, "origin": origin }));
-                    added.push((id, info));
+        // lê 6 arquivos por vez e avisa a tela na ordem da pasta
+        for chunk in found.chunks(6) {
+            let infos = par_map(chunk, 6, |f| probe::probe(&ffprobe, &f.path));
+            for (f, r) in chunk.iter().zip(infos) {
+                let file = f.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                match r {
+                    Ok(info) => {
+                        let id = state.next_id.fetch_add(1, Ordering::SeqCst);
+                        let info = Arc::new(info);
+                        state.items.lock().unwrap().insert(id, info.clone());
+                        let _ = app.emit("item-added", json!({ "id": id, "path": f.path, "file": file, "dir": f.dir, "info": &*info, "origin": origin }));
+                        added.push((id, info));
+                    }
+                    Err(e) => errors.push(json!({ "file": file, "path": f.path, "error": e })),
                 }
-                Err(e) => errors.push(json!({ "file": file, "path": f.path, "error": e })),
             }
         }
         let _ = app.emit("scan-done", json!({ "added": added.len(), "errors": errors, "root": root, "origin": origin }));
-        if let Ok(ffmpeg) = state.engine.ffmpeg() {
-            for (id, info) in added {
-                let t = (info.duration / 3.0).min(1.0);
-                if let Ok(thumb) = jpeg(&ffmpeg, command::preview_args(&info, &Preset::default(), t, false, 160)) {
-                    let _ = app.emit("item-thumb", json!({ "id": id, "thumb": thumb }));
-                }
-            }
-        }
+        if let Ok(ffmpeg) = state.engine.ffmpeg() { make_thumbs(&app, &ffmpeg, &added); }
     });
 }
 
@@ -448,28 +469,23 @@ async fn restore_queue(app: AppHandle, paths: Vec<PathBuf>) -> Result<Vec<Value>
         let ffprobe = state.engine.ffprobe()?;
         let mut out = Vec::new();
         let mut thumbs = Vec::new();
-        for p in paths {
-            match probe::probe(&ffprobe, &p) {
-                Ok(info) if p.is_file() => {
+        for info in par_map(&paths, 6, |p| probe::probe(&ffprobe, p).ok().filter(|_| p.is_file())) {
+            match info {
+                Some(info) => {
                     let id = state.next_id.fetch_add(1, Ordering::SeqCst);
                     let info = Arc::new(info);
                     state.items.lock().unwrap().insert(id, info.clone());
                     out.push(json!({ "id": id, "info": &*info }));
                     thumbs.push((id, info));
                 }
-                _ => out.push(Value::Null),
+                None => out.push(Value::Null),
             }
         }
         if let Ok(ffmpeg) = state.engine.ffmpeg() {
             let app2 = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(300));
-                for (id, info) in thumbs {
-                    let t = (info.duration / 3.0).min(1.0);
-                    if let Ok(thumb) = jpeg(&ffmpeg, command::preview_args(&info, &Preset::default(), t, false, 160)) {
-                        let _ = app2.emit("item-thumb", json!({ "id": id, "thumb": thumb }));
-                    }
-                }
+                make_thumbs(&app2, &ffmpeg, &thumbs);
             });
         }
         Ok(out)
@@ -507,24 +523,41 @@ async fn preview(state: State<'_, AppState>, id: u64, cfg: Preset, t: f64, outpu
 /// Quadro pelo motor do player: sem abrir um FFmpeg novo, lendo na placa quando dá. Resposta binária
 /// (cabeçalho de 48 bytes + RGBA; ver viewer::Frame). "no-viewer" = motor ausente (usa a prévia por imagem).
 #[tauri::command]
-async fn view_frame(app: AppHandle, state: State<'_, AppState>, id: u64, cfg: Preset, t: f64, output: bool, max: u32) -> Result<tauri::ipc::Response, String> {
+async fn view_frame(app: AppHandle, id: u64, cfg: Preset, t: f64, output: bool, max: u32) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || frame_bytes(&app, id, &cfg, t, output, max)).await.map_err(|e| e.to_string())?.map(tauri::ipc::Response::new)
+}
+
+/// Pedido de quadro que a tela manda direto ao servidor local (os mesmos campos do `view_frame`).
+#[derive(serde::Deserialize)]
+struct FrameAsk { id: u64, cfg: Preset, t: f64, output: bool, max: u32 }
+
+/// Endereço local dos quadros: a tela pede por HTTP, sem passar pelo IPC (que levava ~26 ms por quadro de 2 MB).
+#[tauri::command]
+async fn view_url(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
+    let srv = player(&app, &state)?;
+    let h = app.clone();
+    Ok(srv.make("frame", move |q| {
+        let a: FrameAsk = serde_json::from_str(q).map_err(|e| e.to_string())?;
+        frame_bytes(&h, a.id, &a.cfg, a.t, a.output, a.max)
+    }))
+}
+
+fn frame_bytes(app: &AppHandle, id: u64, cfg: &Preset, t: f64, output: bool, max: u32) -> Result<Vec<u8>, String> {
+    let state = app.state::<AppState>();
     let info = item(&state, id)?;
     let exe = viewer::exe_next_to(&state.engine.ffmpeg()?).ok_or("no-viewer")?;
     let blackwell = state.engine.gpu.lock().unwrap().as_deref().map_or(false, command::gpu_reads_422);
     let hw = info.video.as_ref().map_or(false, |v| command::nvdec_supported(v, blackwell));
     let v = state.viewer.clone();
-    let f = tauri::async_runtime::spawn_blocking(move || {
-        let r = v.frame(&exe, id, &info, &cfg, t, output, max.clamp(120, 3840), hw);
-        match &r {
-            Ok(f) => view_log(&app, &format!("{} | t={t:.3} {}x{} {} | ler {:.0} copiar {:.0} filtro {:.0} motor {:.0} total {:.0} ms",
+    let r = v.frame(&exe, id, &info, cfg, t, output, max.clamp(120, 3840), hw);
+    match &r {
+            Ok(f) => view_log(app, &format!("{} | t={t:.3} {}x{} {} | ler {:.0} copiar {:.0} filtro {:.0} motor {:.0} total {:.0} ms",
                 info.path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), f.width, f.height,
                 if f.cached { "da memória".to_string() } else { format!("{} quadros {}", f.decoded, if f.hw { "placa" } else { "CPU" }) },
                 f.ms_decode, f.ms_copy, f.ms_filter, f.ms_engine, f.ms_total)),
-            Err(e) => view_log(&app, &format!("{} | t={t:.3} erro: {e}", info.path.display())),
-        }
-        r
-    }).await.map_err(|e| e.to_string())??;
-    Ok(tauri::ipc::Response::new(f.into_bytes()))
+            Err(e) => view_log(app, &format!("{} | t={t:.3} erro: {e}", info.path.display())),
+    }
+    Ok(r?.into_bytes())
 }
 
 /// Endereço do play pelo motor (a tela lê a transmissão direto do motor). "no-viewer" = sem motor.
@@ -558,22 +591,88 @@ fn view_log(app: &AppHandle, text: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { let _ = writeln!(f, "[{now}] {text}"); }
 }
 
+/// Áudio em 8 kHz mono lido em 4 partes ao mesmo tempo, cada uma gravada na posição do seu tempo.
+/// None = usa a leitura do começo ao fim (arquivo curto, formato sem busca confiável ou falha).
+fn wave_parts(ffmpeg: &Path, path: &Path, dur: f64) -> Option<Vec<i16>> {
+    const N: usize = 4;
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    if !(dur > 120.0) || !matches!(ext.as_str(), "mp4" | "m4v" | "mov" | "mkv" | "webm") { return None; }
+    let step = dur / N as f64;
+    let ks: Vec<usize> = (0..N).collect();
+    let parts = par_map(&ks, N, |&k| {
+        let mut c = tools::command(ffmpeg);
+        c.args(["-nostdin", "-v", "error", "-ss", &format!("{:.3}", k as f64 * step)]);
+        if k + 1 < N { c.args(["-t", &format!("{step:.3}")]); }
+        c.arg("-i").arg(path)
+            .args(["-map", "0:a:0", "-af", "aresample=8000:async=1:first_pts=0", "-ac", "1", "-f", "s16le", "-"])
+            .stdin(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| o.stdout)
+    });
+    let mut all = vec![0i16; (dur * 8000.0) as usize];
+    let mut any = false;
+    for (k, p) in parts.into_iter().enumerate() {
+        let p = p?;
+        any |= !p.is_empty();
+        let at = (k as f64 * step * 8000.0).round() as usize;
+        for (d, c) in all.iter_mut().skip(at).zip(p.chunks_exact(2)) { *d = i16::from_le_bytes([c[0], c[1]]); }
+    }
+    any.then_some(all)
+}
+
+/// Onde guardar a forma de onda deste arquivo (muda se o arquivo mudar).
+fn wave_file(app: &AppHandle, info: &MediaInfo, bars: usize) -> Option<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let m = std::fs::metadata(&info.path).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    let key: String = Sha256::digest(format!("v1|{}|{}|{t}|{bars}", info.path.display(), m.len()).as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
+    let dir = store::dir(app).join("waves");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(format!("{key}.bin")))
+}
+
+fn wave_save(file: &Path, bytes: &[u8]) {
+    use std::io::Write;
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let ok = std::fs::File::create(&tmp).and_then(|mut f| { f.write_all(bytes)?; f.sync_all() }).and_then(|_| std::fs::rename(&tmp, file));
+    if ok.is_err() { let _ = std::fs::remove_file(&tmp); return; }
+    // teto de ~100 MB: apaga as mais antigas
+    let Some(dir) = file.parent() else { return };
+    let mut all: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter_map(|e| { let m = e.metadata().ok()?; Some((m.modified().ok()?, m.len(), e.path())) }).collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut sum = 0u64;
+    for (_, len, p) in all { sum += len; if sum > 100_000_000 && p.as_path() != file { let _ = std::fs::remove_file(p); } }
+}
+
 /// Forma de onda da primeira faixa de áudio, `bars` pedaços (o app pede 200 por segundo): `bars` picos e depois
 /// `bars` valores do corpo do som (RMS), de 0 a 255 (255 = o pico mais alto do arquivo). Vai como bytes
 /// (ArrayBuffer na interface): com 200 por segundo, em JSON ficaria pesado demais em vídeos longos.
 #[tauri::command]
-async fn waveform(state: State<'_, AppState>, id: u64, bars: usize) -> Result<tauri::ipc::Response, String> {
+async fn waveform(app: AppHandle, state: State<'_, AppState>, id: u64, bars: usize) -> Result<tauri::ipc::Response, String> {
     let info = item(&state, id)?;
     let ffmpeg = state.engine.ffmpeg()?;
     if info.audio.is_empty() { return Ok(tauri::ipc::Response::new(vec![])); }
     tauri::async_runtime::spawn_blocking(move || {
-        let out = tools::command(&ffmpeg)
-            .args(["-nostdin", "-v", "error", "-i"]).arg(&info.path)
-            .args(["-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
-            .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
-        let samples: Vec<i16> = out.stdout.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        let bars = bars.clamp(16, 1_500_000);
+        // já feita antes (mesmo arquivo, sem mudança): lê pronta
+        let cache = wave_file(&app, &info, bars);
+        if let Some(b) = cache.as_ref().and_then(|p| std::fs::read(p).ok()) {
+            if b.len() == 2 * bars && b.iter().any(|x| *x != 0) { return Ok(tauri::ipc::Response::new(b)); }
+        }
+        let mut good = true;
+        let samples: Vec<i16> = match wave_parts(&ffmpeg, &info.path, info.duration) {
+            Some(s) => s,
+            None => {
+                let out = tools::command(&ffmpeg)
+                    .args(["-nostdin", "-v", "error", "-i"]).arg(&info.path)
+                    .args(["-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"])
+                    .stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+                good = out.status.success();
+                out.stdout.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+            }
+        };
         if samples.is_empty() { return Ok(tauri::ipc::Response::new(vec![])); }
-        let bars = bars.clamp(16, 1_500_000).min(samples.len());
+        let want = bars;
+        let bars = bars.min(samples.len());
         let per = samples.len() as f64 / bars as f64;
         let mut pk = Vec::with_capacity(bars);
         let mut rm = Vec::with_capacity(bars);
@@ -588,6 +687,7 @@ async fn waveform(state: State<'_, AppState>, id: u64, bars: usize) -> Result<ta
         let byte = |v: &f64| (v / max * 255.0).round().min(255.0) as u8;
         let mut bytes: Vec<u8> = pk.iter().map(byte).collect();
         bytes.extend(rm.iter().map(byte));
+        if good && bars == want { if let Some(p) = &cache { wave_save(p, &bytes); } }
         Ok(tauri::ipc::Response::new(bytes))
     })
     .await
@@ -721,7 +821,7 @@ async fn play_proxy(app: AppHandle, state: State<'_, AppState>, id: u64, cfg: Pr
         let progress = |t: &render::Tick| { let _ = h.emit("play-proxy", json!({ "id": id, "p": t.p })); };
         let logf = |_: &str| {};
         let started = |_: &std::path::Path| {};
-        let hooks = render::Hooks { id: 1, children: &*children, cancel: &*cancel, progress: &progress, log: &logf, started: &started };
+        let hooks = render::Hooks { id: 1, children: &*children, cancel: &*cancel, progress: &progress, log: &logf, started: &started, finished: &|_| {} };
         let r = render::run_ffmpeg(&ff, &plan, info.duration, "preview", &hooks);
         if r.is_err() { let _ = std::fs::remove_file(&tmp); }
         r?;
@@ -791,19 +891,27 @@ fn log(app: &AppHandle, text: &str) {
 
 /// Renderiza com o motor (mec_core::render) e, se o preset pedir, manda o original para a Lixeira.
 fn do_render(app: &AppHandle, engine: &Engine, info: &MediaInfo, cfg: &Preset, nm: &command::Naming, cuts: &[(f64, f64)], join: bool, id: u64,
-             children: &Children, cancel: &Arc<AtomicBool>) -> Result<RenderResult, String> {
+             children: &Children, cancel: &Arc<AtomicBool>, cut_workers: usize) -> Result<RenderResult, String> {
     let e = render::Engine {
         ffmpeg: engine.ffmpeg()?, ffprobe: engine.ffprobe()?,
-        encoder: engine.encoder.lock().unwrap().clone(), gpu: engine.gpu.lock().unwrap().clone(),
+        encoder: engine.encoder.lock().unwrap().clone(), gpu: engine.gpu.lock().unwrap().clone(), cut_workers,
     };
     let progress = |t: &render::Tick| {
         let _ = app.emit("render-progress", json!({ "id": id, "p": t.p, "fps": t.fps, "speed": t.speed, "eta": t.eta, "mode": t.mode }));
     };
     let logf = |s: &str| log(app, s);
-    let started = |p: &std::path::Path| track(app, id, Some(p.to_path_buf()));
-    let h = render::Hooks { id, children: &**children, cancel: &**cancel, progress: &progress, log: &logf, started: &started };
+    let started = |p: &Path| {
+        app.state::<AppState>().seen.lock().unwrap().files.insert(p.to_path_buf());
+        // uma nova tentativa grava no mesmo caminho: não repete
+        track(app, id, |v| if !v.iter().any(|x| x == p) { v.push(p.to_path_buf()) });
+    };
+    // corte pronto: fica, mesmo se o app fechar antes dos outros
+    let finished = |p: &Path| track(app, id, |v| v.retain(|x| x != p));
+    let h = render::Hooks { id, children: &**children, cancel: &**cancel, progress: &progress, log: &logf, started: &started, finished: &finished };
     // um trecho (ou nenhum): render normal; vários: separados (_01, _02...) ou juntos num arquivo
     let d = render::render_cuts(&e, info, cfg, nm, cuts, join, &h)?;
+    // pronto e conferido: fechar o app agora (mandando o original para a Lixeira) não apaga mais o arquivo novo
+    track(app, id, |v| v.clear());
     let mut warnings = d.warnings;
     let mut deleted = false;
     if d.delete_source {
@@ -836,22 +944,29 @@ async fn render(app: AppHandle, state: State<'_, AppState>, id: u64, cfg: Preset
                 trim: Option<Vec<f64>>, cuts: Option<Vec<Vec<f64>>>, join: Option<bool>) -> Result<RenderResult, String> {
     let info = item(&state, id)?;
     let engine = state.engine.clone();
-    let children = state.children.clone();
-    let cancel = state.cancel.clone();
-    // Só zera o "parar" quando nada está rodando (com vários vídeos ao mesmo tempo).
-    if children.lock().unwrap().is_empty() { cancel.store(false, Ordering::SeqCst); }
     let nm = naming.unwrap_or_default();
     let mut cuts: Vec<(f64, f64)> = cuts.unwrap_or_default().into_iter().filter(|t| t.len() == 2).map(|t| (t[0], t[1])).collect();
     if cuts.is_empty() { if let Some(t) = trim.filter(|t| t.len() == 2) { cuts.push((t[0], t[1])); } }
     let join = join.unwrap_or(false);
+    let children: Children = Arc::new(Mutex::new(HashMap::new()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    // cortes ao mesmo tempo só se nenhum outro vídeo estiver convertendo
+    let cut_workers = {
+        let mut j = state.jobs.lock().unwrap();
+        let w = if j.is_empty() { 3 } else { 1 };
+        j.push((id, children.clone(), cancel.clone()));
+        w
+    };
+    let mine = cancel.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
-        let r = do_render(&app, &engine, &info, &cfg, &nm, &cuts, join, id, &children, &cancel);
-        track(&app, id, None);
+        let r = do_render(&app, &engine, &info, &cfg, &nm, &cuts, join, id, &children, &cancel, cut_workers);
+        track(&app, id, |v| v.clear());
         if let Err(e) = &r { if e != "cancelled" { log(&app, &format!("{} | error: {}", info.path.display(), command::explain(e))); } }
         r
     })
-    .await
-    .map_err(|e| e.to_string())?;
+    .await;
+    state.jobs.lock().unwrap().retain(|x| !Arc::ptr_eq(&x.2, &mine));
+    let res = res.map_err(|e| e.to_string())?;
     // "código|detalhes": a interface mostra uma frase clara e guarda o texto técnico para "Copiar detalhes".
     res.map_err(|e| match command::explain(&e) { "unknown" => e, c if c == e => e, c => format!("{c}|{e}") })
 }
@@ -859,13 +974,19 @@ async fn render(app: AppHandle, state: State<'_, AppState>, id: u64, cfg: Preset
 /// Para só o render de um vídeo (Exportar do Cortador), sem mexer na fila.
 #[tauri::command]
 fn render_cancel(state: State<'_, AppState>, id: u64) {
-    if let Some(mut c) = state.children.lock().unwrap().remove(&id) { let _ = c.kill(); let _ = c.wait(); }
+    stop_jobs(&state, Some(id));
+}
+
+/// Para um render (`only`) ou todos: marca como cancelado (não tenta outro caminho) e mata os processos.
+fn stop_jobs(state: &AppState, only: Option<u64>) {
+    for (id, ch, cancel) in state.jobs.lock().unwrap().iter() {
+        if only.map_or(true, |x| x == *id) { cancel.store(true, Ordering::SeqCst); kill_all(ch); }
+    }
 }
 
 #[tauri::command]
 fn stop(state: State<'_, AppState>) {
-    state.cancel.store(true, Ordering::SeqCst);
-    kill_all(&state.children);
+    stop_jobs(&state, None);
 }
 
 // ======================================================================
@@ -1238,9 +1359,9 @@ async fn download_update(app: AppHandle, state: State<'_, AppState>) -> Result<S
 #[tauri::command]
 fn apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     update::apply()?;
-    kill_all(&state.children);
+    stop_jobs(&state, None);
     kill_all(&state.proxy_children);
-    state.downloads.stop_all();
+    state.downloads.stop_all(&app);
     app.exit(0);
     Ok(())
 }
@@ -1284,8 +1405,7 @@ fn main() {
                 engine: engine.clone(),
                 items: Mutex::new(HashMap::new()),
                 next_id: AtomicU64::new(1),
-                children: Arc::new(Mutex::new(HashMap::new())),
-                cancel: Arc::new(AtomicBool::new(false)),
+                jobs: Mutex::new(Vec::new()),
                 latest: Mutex::new(None),
                 partial: Mutex::new(HashMap::new()),
                 watch: Mutex::new(Vec::new()),
@@ -1364,7 +1484,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             render_cancel, pick, add, pick_dir, save_queue, save_downloads, restore_queue, power, set_watch, job_status, open_jobs_dir, automation_info, forget, duplicate, preview, waveform, render, stop, get_state, save_presets, save_settings,
-            default_presets, view_frame, view_play, view_cache, view_note, play_file, play_live, play_stop, play_proxy, previews_size, previews_clear, previews_prune, import_enc, export_presets, import_presets, reveal, open_data_dir, open_log, open_url, notify, ready, ext_take, firefox_info, firefox_install, check_update, download_update, apply_update, update_ready,
+            default_presets, view_frame, view_url, view_play, view_cache, view_note, play_file, play_live, play_stop, play_proxy, previews_size, previews_clear, previews_prune, import_enc, export_presets, import_presets, reveal, open_data_dir, open_log, open_url, notify, ready, ext_take, firefox_info, firefox_install, check_update, download_update, apply_update, update_ready,
             downloader::dl_status, downloader::dl_install, downloader::dl_update, downloader::dl_start, downloader::dl_cancel, downloader::dl_open_dir, downloader::dl_clipboard, downloader::dl_play, downloader::dl_rename, downloader::dl_accounts, downloader::dl_login, downloader::dl_logout, downloader::dl_info
         ])
         .build(tauri::generate_context!())
@@ -1372,15 +1492,14 @@ fn main() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 if let Some(state) = app.try_state::<AppState>() {
-                    state.cancel.store(true, Ordering::SeqCst);
-                    kill_all(&state.children);
+                    stop_jobs(&state, None);
                     kill_all(&state.proxy_children);
-                    state.downloads.stop_all();
+                    state.downloads.stop_all(app);
                     state.viewer.stop();
                     if let Some(s) = state.player.lock().unwrap().take() { s.stop_all(); }
                     // espera o ffmpeg soltar o arquivo e apaga o que ficou pela metade
-                    for c in state.children.lock().unwrap().values_mut() { let _ = c.wait(); }
-                    for f in state.partial.lock().unwrap().values() { let _ = std::fs::remove_file(f); }
+                    for (_, ch, _) in state.jobs.lock().unwrap().iter() { for c in ch.lock().unwrap().values_mut() { let _ = c.wait(); } }
+                    for f in state.partial.lock().unwrap().values().flatten() { let _ = std::fs::remove_file(f); }
                     let _ = std::fs::remove_file(store::dir(app).join("rendering.json"));
                 }
             }

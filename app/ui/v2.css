@@ -187,17 +187,20 @@
 #queueCard .card-head .link{margin-left:auto}
 #queueCard .card-head .count{overflow:hidden;text-overflow:ellipsis}
 .dragging-preset .acts{display:none}
-.no-video .timeline{--t:0%!important}
+.no-video .timeline .head,.no-video .timeline .played{--t:0%!important}
 
 /* ---------- app de verdade ---------- */
 .thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.thumb-ph{position:absolute;inset:0;background:linear-gradient(110deg,var(--fill) 30%,var(--fill-2) 50%,var(--fill) 70%);background-size:220% 100%;animation:shimmer 1.4s linear infinite}
+.thumb-ph{position:absolute;inset:0;background:linear-gradient(110deg,var(--fill) 30%,var(--fill-2) 50%,var(--fill) 70%);background-size:220% 100%;animation:shimmer 1.4s linear 3}
+.cutter-open .thumb-ph{animation:none}
 @keyframes shimmer{to{background-position:-120% 0}}
 .frame .pv-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;transition:opacity .25s var(--ease)}
 .frame .pv-img:not([src]){opacity:0}
 .pv-spin{position:absolute;right:10px;bottom:10px;width:16px;height:16px;border-radius:50%;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;
-  opacity:0;transition:opacity .2s;animation:spin .8s linear infinite}
+  opacity:0;transition:opacity .2s}
 .frame.loading .pv-spin{opacity:1;transition-delay:.25s}
+/* gira só quando aparece: invisível, ela fazia a tela ser redesenhada sem parar */
+.frame.loading .pv-spin,.stage.playing.buffering #frame .pv-spin{animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .seg button:disabled{opacity:.35;cursor:not-allowed}
 #inspFor.editing{display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-transform:none;letter-spacing:0}

@@ -311,13 +311,13 @@ fn render_api() {
     let d = dir("render");
     let src = make_iphone_like(&ff, &d, false);
     let info = probe(&fp, &src).unwrap();
-    let e = Engine { ffmpeg: ff, ffprobe: fp, encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff, ffprobe: fp, encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
     let ticks = Mutex::new(0usize);
     let started = Mutex::new(None);
     let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| { *ticks.lock().unwrap() += 1; }, log: &|_| {},
-                    started: &|p| { *started.lock().unwrap() = Some(p.to_path_buf()); } };
+                    started: &|p| { *started.lock().unwrap() = Some(p.to_path_buf()); }, finished: &|_| {} };
     let mut p = Preset::defaults().into_iter().find(|p| p.id == "iphone-4k60").unwrap();
     p.output.folder = mec_core::preset::Toggle { on: true, text: d.join("saida").to_string_lossy().into_owned() };
     let nm = mec_core::Naming { dir: "Cartao/A".into(), n: 1, date: "2026-10-27".into(), time: "10-00".into(), part: 0 };
@@ -366,11 +366,11 @@ fn cuts_split_and_join() {
     let d = dir("cuts");
     let src = make_iphone_like(&ff, &d, false);
     let info = probe(&fp, &src).unwrap();
-    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
     let last = Mutex::new(0.0f64);
-    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|t| { let mut l = last.lock().unwrap(); assert!(t.p <= 1.0); *l = t.p; }, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|t| { let mut l = last.lock().unwrap(); assert!(t.p <= 1.0); *l = t.p; }, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     let p = Preset::defaults().into_iter().find(|p| p.id == "iphone-4k60").unwrap();
     let nm = mec_core::Naming::default();
     let cuts = [(2.0, 2.8), (0.2, 1.0)];
@@ -405,10 +405,10 @@ fn single_cut_audio_starts_with_video() {
     let d = dir("cut1");
     let src = make_iphone_like(&ff, &d, false);
     let info = probe(&fp, &src).unwrap();
-    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
-    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     let p = Preset::defaults().into_iter().find(|p| p.id == "iphone-4k60").unwrap();
     assert_eq!(p.audio.codec, "copy");
     let out = render_cuts(&e, &info, &p, &mec_core::Naming::default(), &[(1.3, 2.6)], false, &h).unwrap().output;
@@ -432,10 +432,10 @@ fn cuts_join_pcm_timecode() {
         "-f", "lavfi", "-i", "sine=f=440:sample_rate=48000:d=3", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16be",
         "-timecode", "07:51:07:46", "-f", "mov", "-brand", "mp42"]).arg(&src).status().unwrap().success());
     let info = probe(&fp, &src).unwrap();
-    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
-    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     let mut p = Preset::defaults().into_iter().find(|p| p.id == "iphone-4k60").unwrap();
     p.container = "source".into(); p.audio.codec = "copy".into(); p.metadata = true;
     let j = render_cuts(&e, &info, &p, &mec_core::Naming::default(), &[(1.0, 1.5), (2.0, 2.5)], true, &h).unwrap();
@@ -460,10 +460,10 @@ fn trim_only_keeps_format() {
         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-b:v", "2000k", "-c:a", "aac", "-b:a", "128k"].iter().map(|s| s.to_string())
         .chain([src.to_string_lossy().into_owned()]).collect::<Vec<_>>());
     let info = probe(&fp, &src).unwrap();
-    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
-    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     let p = Preset {
         codec: "source".into(), bits: 0, chroma: "source".into(), container: "source".into(), scale: "source".into(), aspect: "source".into(),
         bitrate: Bitrate { mode: "source".into(), kbps: 20_000, rc: "cbr".into(), level: String::new() }, max_quality: true,
@@ -500,10 +500,10 @@ fn video_to_gif() {
         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"].iter().map(|s| s.to_string())
         .chain([src.to_string_lossy().into_owned()]).collect::<Vec<_>>());
     let info = probe(&fp, &src).unwrap();
-    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff, ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
-    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     let p = Preset::gif_defaults().remove(0);
     let gdur = |f: &Path| -> f64 { String::from_utf8_lossy(&Command::new(&fp).args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]).arg(f).output().unwrap().stdout).trim().parse().unwrap_or(0.0) };
     let r = render(&e, &info, &p, &mec_core::Naming::default(), None, &h).unwrap();
@@ -546,10 +546,10 @@ fn cut_before_keyframe_open_gop() {
         "-x265-params", "keyint=30:min-keyint=30:log-level=error", "-tag:v", "hvc1"].iter().map(|s| s.to_string())
         .chain([src.to_string_lossy().into_owned()]).collect::<Vec<_>>());
     let info = probe(&fp, &src).unwrap();
-    let e = Engine { ffmpeg: ff.clone(), ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff.clone(), ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
-    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     let p = Preset {
         codec: "source".into(), bits: 0, chroma: "source".into(), container: "source".into(), scale: "source".into(), aspect: "source".into(),
         bitrate: Bitrate { mode: "source".into(), kbps: 20_000, rc: "cbr".into(), level: String::new() }, max_quality: true,
@@ -588,10 +588,10 @@ fn cutter_crop() {
     let flat = d.join("flat.mp4");
     run(&ff, &["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"]
         .iter().map(|s| s.to_string()).chain([flat.to_string_lossy().into_owned()]).collect::<Vec<_>>());
-    let e = Engine { ffmpeg: ff.clone(), ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None };
+    let e = Engine { ffmpeg: ff.clone(), ffprobe: fp.clone(), encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
     let children = Mutex::new(std::collections::HashMap::new());
     let cancel = AtomicBool::new(false);
-    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 1, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     let gray = |path: &Path, vf: &str| -> Vec<u8> {
         Command::new(&ff).args(["-v", "error", "-i"]).arg(path).args(["-vf", &format!("{vf}format=gray"), "-frames:v", "1", "-f", "rawvideo", "-"]).output().unwrap().stdout
     };
@@ -622,6 +622,109 @@ fn cutter_crop() {
         assert_eq!(got.len(), want.len(), "rotação {rot}");
         let diff = got.iter().zip(&want).map(|(a, b)| (*a as f64 - *b as f64).abs()).sum::<f64>() / got.len() as f64;
         assert!(diff < 3.0, "rotação {rot}: a área cortada não é a pedida (diferença média {diff:.2})");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Cortes separados ao mesmo tempo (só com placa NVIDIA): mesmos nomes, ordem e durações de um por vez;
+/// cancelar no meio não começa mais nada e não deixa arquivo pela metade.
+#[test]
+fn cuts_in_parallel_on_the_gpu() {
+    use mec_core::render::{Engine, Hooks};
+    use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
+    let (Some(ff), Some(fp)) = (tools::find("ffmpeg", &[]), tools::find("ffprobe", &[])) else { return };
+    if !tools::nvenc_available(&ff) { eprintln!("sem NVENC, pulando"); return }
+    let d = std::env::temp_dir().join(format!("mec-par-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("fonte.mp4");
+    assert!(std::process::Command::new(&ff).args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30", "-f", "lavfi", "-i", "sine=r=48000",
+        "-t", "24", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"]).arg(&src).status().unwrap().success());
+    let info = probe(&fp, &src).unwrap();
+    let mut p = Preset::defaults().into_iter().find(|p| p.id == "iphone-4k60").unwrap();
+    p.output.delete_source = false;
+    let cuts: Vec<(f64, f64)> = (0..7).map(|i| (i as f64 * 3.0 + 0.5, i as f64 * 3.0 + 1.5 + 0.1 * i as f64)).collect();
+    let run = |workers: usize, sub: &str, stop_after: usize| {
+        let mut p = p.clone();
+        p.output.folder = mec_core::preset::Toggle { on: true, text: d.join(sub).to_string_lossy().into_owned() };
+        let e = Engine { ffmpeg: ff.clone(), ffprobe: fp.clone(), encoder: Encoder::Nvenc, gpu: None, cut_workers: workers };
+        let children = Mutex::new(std::collections::HashMap::new());
+        let cancel = AtomicBool::new(false);
+        let (ready, open, most) = (Mutex::new(Vec::new()), Mutex::new(Vec::<std::path::PathBuf>::new()), Mutex::new(0usize));
+        let last = Mutex::new(0.0f64);
+        let r = {
+            let h = Hooks { id: 9, children: &children, cancel: &cancel, log: &|_| {},
+                progress: &|t| { let mut l = last.lock().unwrap(); assert!(t.p <= 1.0); *l = l.max(t.p); },
+                started: &|x| { let mut o = open.lock().unwrap(); if !o.iter().any(|y| y == x) { o.push(x.to_path_buf()); } let n = o.len(); let mut m = most.lock().unwrap(); *m = (*m).max(n); },
+                finished: &|x| { open.lock().unwrap().retain(|y| y != x); let mut v = ready.lock().unwrap(); v.push(x.to_path_buf());
+                    if v.len() == stop_after { cancel.store(true, Ordering::SeqCst); mec_core::render::kill_all(&children); } } };
+            mec_core::render::render_cuts(&e, &info, &p, &mec_core::Naming::default(), &cuts, false, &h)
+        };
+        assert!(children.lock().unwrap().is_empty());
+        (r, ready.into_inner().unwrap(), open.into_inner().unwrap(), most.into_inner().unwrap())
+    };
+    let (a, _, _, m1) = run(1, "um", 0);
+    let (b, ready, _, m3) = run(3, "tres", 0);
+    let (a, b) = (a.unwrap(), b.unwrap());
+    let base = |v: &Vec<std::path::PathBuf>| v.iter().map(|x| x.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+    assert_eq!(base(&a.parts), base(&b.parts));
+    assert_eq!((m1, ready.len()), (1, 7));
+    assert!(m3 > 1 && m3 <= 3, "ao mesmo tempo: {m3}");
+    for (x, y) in a.parts.iter().zip(&b.parts) {
+        let (x, y) = (probe(&fp, x).unwrap(), probe(&fp, y).unwrap());
+        assert!((x.duration - y.duration).abs() < 0.001, "{} {}", x.duration, y.duration);
+    }
+    // cancelado depois do 2º pronto: os prontos ficam, nada pela metade
+    let (c, ready, _, _) = run(3, "cancelado", 2);
+    assert_eq!(c.unwrap_err(), "cancelled");
+    let left = std::fs::read_dir(d.join("cancelado")).unwrap().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    assert!(left.iter().all(|f| ready.contains(f)), "{left:?} / {ready:?}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Dois vídeos com o mesmo nome (de cartões diferentes) cortados ao mesmo tempo para a mesma pasta: nenhum corte
+/// grava por cima do outro. Antes da reserva de nome, o segundo pegava nomes que o primeiro ainda ia usar.
+#[test]
+fn same_name_at_the_same_time() {
+    use mec_core::render::{render_cuts, Engine, Hooks};
+    use std::sync::{atomic::AtomicBool, Mutex};
+    let (Some(ff), Some(fp)) = (tools::find("ffmpeg", &[]), tools::find("ffprobe", &[])) else { return };
+    let d = std::env::temp_dir().join(format!("mec-nome-{}", std::process::id()));
+    let mut p = Preset::defaults().into_iter().find(|p| p.id == "iphone-4k60").unwrap();
+    p.output.folder = mec_core::preset::Toggle { on: true, text: d.join("saida").to_string_lossy().into_owned() };
+    p.output.keep_tree = false;
+    let infos: Vec<_> = ["a", "b"].iter().map(|n| {
+        std::fs::create_dir_all(d.join(n)).unwrap();
+        let f = d.join(n).join("C0001.mp4");
+        assert!(std::process::Command::new(&ff).args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30", "-t", "9", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
+            .arg(&f).status().unwrap().success());
+        probe(&fp, &f).unwrap()
+    }).collect();
+    for join in [false, true] {
+        let _ = std::fs::remove_dir_all(d.join("saida"));
+        let all: Vec<std::path::PathBuf> = std::thread::scope(|s| {
+            let hs: Vec<_> = infos.iter().enumerate().map(|(k, info)| {
+                let (ff, fp, p) = (ff.clone(), fp.clone(), &p);
+                s.spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(k as u64 * 150));
+                    let e = Engine { ffmpeg: ff, ffprobe: fp, encoder: Encoder::Cpu { preset: "ultrafast".into() }, gpu: None, cut_workers: 1 };
+                    let (children, cancel) = (Mutex::new(std::collections::HashMap::new()), AtomicBool::new(false));
+                    let h = Hooks { id: k as u64, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
+                    // o segundo tem cortes de outra duração: dá para saber de quem é cada arquivo
+                    let len = 0.6 + 0.6 * k as f64;
+                    let cuts: Vec<(f64, f64)> = (0..5).map(|i| (i as f64 * 1.5 + 0.1, i as f64 * 1.5 + 0.1 + len)).collect();
+                    let r = render_cuts(&e, info, p, &mec_core::Naming::default(), &cuts, join, &h).unwrap();
+                    for f in &r.parts {
+                        let (want, got) = (if join { len * 5.0 } else { len }, probe(&e.ffprobe, f).unwrap().duration);
+                        assert!((got - want).abs() < 0.2, "{}: {got} em vez de {want}", f.display());
+                    }
+                    r.parts
+                })
+            }).collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        let mut u = all.clone(); u.sort(); u.dedup();
+        assert_eq!(u.len(), if join { 2 } else { 10 }, "{all:?}");
+        assert_eq!(std::fs::read_dir(d.join("saida")).unwrap().count(), u.len());
     }
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,8 @@ pub struct Engine {
     pub encoder: Encoder,
     /// Nome da placa (ex.: "NVIDIA GeForce RTX 3070").
     pub gpu: Option<String>,
+    /// Quantos trechos do mesmo vídeo podem sair ao mesmo tempo (1 = um por vez).
+    pub cut_workers: usize,
 }
 
 impl Engine {
@@ -30,7 +32,7 @@ impl Engine {
         let ffmpeg = tools::find("ffmpeg", dirs)?;
         let ffprobe = tools::find("ffprobe", dirs)?;
         let encoder = if tools::nvenc_available(&ffmpeg) { Encoder::Nvenc } else { Encoder::Cpu { preset: "medium".into() } };
-        Some(Engine { ffmpeg, ffprobe, encoder, gpu: tools::gpu_name() })
+        Some(Engine { ffmpeg, ffprobe, encoder, gpu: tools::gpu_name(), cut_workers: 1 })
     }
 }
 
@@ -58,6 +60,8 @@ pub struct Hooks<'a> {
     pub log: &'a (dyn Fn(&str) + Sync),
     /// Chamado com o caminho de saída antes de começar a gravar (para apagar se ficar pela metade).
     pub started: &'a (dyn Fn(&Path) + Sync),
+    /// Trecho pronto e conferido, com outros ainda saindo (não apagar mais se o app fechar no meio).
+    pub finished: &'a (dyn Fn(&Path) + Sync),
 }
 
 /// Resultado de um render que deu certo.
@@ -94,7 +98,8 @@ pub fn run_ffmpeg(ffmpeg: &Path, plan: &Plan, duration: f64, mode: &str, h: &Hoo
     let mut stderr = child.stderr.take().ok_or("no stderr")?;
     let err_thread = std::thread::spawn(move || { let mut s = String::new(); let _ = stderr.read_to_string(&mut s); s });
     h.children.lock().unwrap().insert(h.id, child);
-    if h.cancel.load(Ordering::SeqCst) { kill_all(h.children); }
+    // só o deste render: `children` pode ter processos de outros (downloads, por exemplo)
+    if h.cancel.load(Ordering::SeqCst) { if let Some(c) = h.children.lock().unwrap().get_mut(&h.id) { let _ = c.kill(); } }
 
     let mut prog = Progress::default();
     let mut last = Instant::now() - Duration::from_secs(1);
@@ -136,13 +141,29 @@ fn out_path(info: &MediaInfo, cfg: &Preset, nm: &Naming) -> PathBuf {
     } else { command::output_path_for(&info.path, Some(info), cfg, nm) }
 }
 
+/// Escolhe o nome e reserva o arquivo (vazio) na mesma hora: dois vídeos de mesmo nome convertendo juntos nunca
+/// ficam com o mesmo caminho. O FFmpeg grava por cima da reserva; se der erro, quem chamou apaga.
+fn reserve(info: &MediaInfo, cfg: &Preset, nm: &Naming) -> Result<PathBuf, String> {
+    let mut last = PathBuf::new();
+    loop {
+        let p = out_path(info, cfg, nm);
+        if let Some(d) = p.parent() { std::fs::create_dir_all(d).map_err(|err| format!("{} ({})", err, d.display()))?; }
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(_) => return Ok(p),
+            // outro pegou este nome agora: escolhe o próximo (o mesmo nome de novo = a escolha não vê o arquivo; grava nele, como antes)
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => { if p == last { return Ok(p); } last = p; }
+            Err(err) => return Err(format!("{} ({})", err, p.display())),
+        }
+    }
+}
+
 /// Renderiza `info` com o preset. `trim` = (início, fim) em segundos.
 pub fn render(e: &Engine, info: &MediaInfo, cfg: &Preset, nm: &Naming, trim: Option<(f64, f64)>, h: &Hooks) -> Result<Done, String> {
     let info = &command::cropped(info, cfg);
     // Cortar trecho: só o pedaço entre início e fim (imagens não têm trecho).
     let trim = if info.is_image { None } else { trim.and_then(|(a, b)| command::trim_range(info, a, b)) };
     let cfg = prepare(info, cfg, trim.is_some())?;
-    let out = out_path(info, &cfg, nm);
+    let out = reserve(info, &cfg, nm)?;
     render_to(e, info, &cfg, &out, trim, false, h)
 }
 
@@ -157,35 +178,81 @@ pub fn render_cuts(e: &Engine, info: &MediaInfo, cfg: &Preset, nm: &Naming, cuts
     let cfg = prepare(info, cfg, true)?;
     // GIF com os trechos colados: um comando só (cada trecho entra como uma entrada e o GIF sai com uma paleta só)
     if cfg.is_gif() && join {
-        let out = out_path(info, &cfg, nm);
+        let out = reserve(info, &cfg, nm)?;
         return render_gif(e, info, &cfg, &out, &cuts, h);
     }
     let started = Instant::now();
-    let mut done_secs = 0.0;
+    let final_out = if join { Some(reserve(info, &cfg, nm)?) } else { None };
+    // Trechos ao mesmo tempo só quando a placa lê e grava o vídeo: a partida do FFmpeg e a conferência de cada
+    // trecho curto pesam mais que a conversão. Em 4K, no máximo 2 (memória da placa).
+    let blackwell = e.gpu.as_deref().map_or(false, command::gpu_reads_422);
+    let on_gpu = e.encoder == Encoder::Nvenc && !cfg.is_audio() && !cfg.is_gif() && !cfg.is_image()
+        && !command::needs_ext_encoder(&cfg)
+        && info.video.as_ref().map_or(false, |v| command::nvdec_supported(v, blackwell));
+    let big = info.video.as_ref().map_or(false, |v| v.width as u64 * v.height as u64 > 1920 * 1200);
+    let workers = if on_gpu { e.cut_workers.clamp(1, if big { 2 } else { 3 }) } else { 1 }.min(cuts.len());
+
+    // o nome de cada trecho é escolhido na hora em que ele começa
+    let part_out = |i: usize| -> Result<PathBuf, String> { match &final_out {
+        // juntar: cada trecho vira um arquivo escondido ao lado do final, depois são colados sem reconverter
+        Some(f) => Ok(f.with_file_name(format!(".{}.part{:02}.{}", f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), i + 1,
+                                           if cfg.is_audio() { f.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { "mov".into() }))),
+        None => reserve(info, &cfg, &Naming { part: (i + 1) as u32, ..nm.clone() }),
+    } };
+
+    let next = AtomicUsize::new(0);
+    let abort = AtomicBool::new(false);
+    // andamento de cada trecho: (segundos prontos, fps, velocidade)
+    let state = Mutex::new(vec![(0.0f64, 0.0f64, 0.0f64); cuts.len()]);
+    let results: Mutex<Vec<Option<Result<Done, String>>>> = Mutex::new((0..cuts.len()).map(|_| None).collect());
+    let work = || loop {
+        if abort.load(Ordering::SeqCst) || h.cancel.load(Ordering::SeqCst) { break; }
+        let i = next.fetch_add(1, Ordering::SeqCst);
+        let Some(&(a, b)) = cuts.get(i) else { break };
+        let d = b - a;
+        // andamento de todos os trechos numa barra só
+        let progress = |t: &Tick| {
+            let (p, fps, speed) = {
+                let mut s = state.lock().unwrap();
+                s[i] = (t.p * d, t.fps, t.speed);
+                ((s.iter().map(|x| x.0).sum::<f64>() / total).min(1.0), s.iter().map(|x| x.1).sum::<f64>(), s.iter().map(|x| x.2).sum::<f64>())
+            };
+            let eta = if workers == 1 {
+                let before: f64 = cuts[..i].iter().map(|(a, b)| b - a).sum();
+                t.eta.map(|x| x + (total - before - d) / t.speed.max(0.1))
+            } else { (p > 0.02).then(|| started.elapsed().as_secs_f64() * (1.0 - p) / p) };
+            (h.progress)(&Tick { p, fps, speed, eta, mode: t.mode.clone() });
+        };
+        // cada processo precisa do seu id em `children`
+        let id = if workers == 1 { h.id } else { h.id.wrapping_add((i as u64 + 1) << 40) };
+        let hh = Hooks { id, children: h.children, cancel: h.cancel, progress: &progress, log: h.log, started: h.started, finished: h.finished };
+        let r = part_out(i).and_then(|out| render_to(e, info, &cfg, &out, Some((a, b)), join && !cfg.is_audio(), &hh));
+        match &r {
+            Ok(done) => { state.lock().unwrap()[i] = (d, 0.0, 0.0); if !join { (h.finished)(&done.output); } }
+            // os que já começaram terminam; nenhum novo começa
+            Err(_) => abort.store(true, Ordering::SeqCst),
+        }
+        results.lock().unwrap()[i] = Some(r);
+    };
+    if workers == 1 { work(); } else { std::thread::scope(|s| { for _ in 0..workers { s.spawn(&work); } }); }
+
     let mut parts = Vec::new();
     let mut warnings = Vec::new();
     let mut size = 0;
     let mut mode = String::new();
-    let final_out = if join { Some(out_path(info, &cfg, nm)) } else { None };
-    for (i, &(a, b)) in cuts.iter().enumerate() {
-        // andamento de todos os trechos numa barra só
-        let offset = done_secs;
-        let scaled = |t: &Tick| (h.progress)(&Tick { p: ((offset + t.p * (b - a)) / total).min(1.0), eta: t.eta.map(|x| x + (total - offset - (b - a)) / t.speed.max(0.1)), ..t.clone() });
-        let hh = Hooks { id: h.id, children: h.children, cancel: h.cancel, progress: &scaled, log: h.log, started: h.started };
-        let out = match &final_out {
-            // juntar: cada trecho vira um arquivo escondido ao lado do final, depois são colados sem reconverter
-            Some(f) => f.with_file_name(format!(".{}.part{:02}.{}", f.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), i + 1,
-                                               if cfg.is_audio() { f.extension().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { "mov".into() })),
-            None => out_path(info, &cfg, &Naming { part: (i + 1) as u32, ..nm.clone() }),
-        };
-        match render_to(e, info, &cfg, &out, Some((a, b)), join && !cfg.is_audio(), &hh) {
-            Ok(d) => { size += d.size; mode = d.mode; warnings.extend(d.warnings); parts.push(d.output); }
-            Err(err) => {
-                if final_out.is_some() { for p in &parts { let _ = std::fs::remove_file(p); } }
-                return Err(err);
-            }
+    let mut err: Option<String> = None;
+    let mut missing = false;
+    for r in results.into_inner().unwrap() {
+        match r {
+            Some(Ok(d)) => { size += d.size; mode = d.mode; warnings.extend(d.warnings); parts.push(d.output); }
+            Some(Err(x)) => if err.as_deref().map_or(true, |o| o == "cancelled") { err = Some(x); },
+            None => missing = true,
         }
-        done_secs += b - a;
+    }
+    if err.is_none() && missing { err = Some("cancelled".into()); }
+    if let Some(err) = err {
+        if let Some(f) = &final_out { for p in &parts { let _ = std::fs::remove_file(p); } let _ = std::fs::remove_file(f); }
+        return Err(err);
     }
     let Some(out) = final_out else {
         return Ok(Done { output: parts[0].clone(), size, warnings, mode, seconds: started.elapsed().as_secs_f64(), delete_source: cfg.output.delete_source, parts });
@@ -196,7 +263,7 @@ pub fn render_cuts(e: &Engine, info: &MediaInfo, cfg: &Preset, nm: &Naming, cuts
     let list = dir.join(format!(".{}.parts.txt", out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()));
     let text: String = parts.iter().map(|p| format!("file '{}'\n", p.file_name().map(|n| n.to_string_lossy().replace('\'', "'\\''")).unwrap_or_default())).collect();
     let cleanup = || { for p in &parts { let _ = std::fs::remove_file(p); } let _ = std::fs::remove_file(&list); };
-    if let Err(err) = std::fs::write(&list, text) { cleanup(); return Err(err.to_string()); }
+    if let Err(err) = std::fs::write(&list, text) { cleanup(); let _ = std::fs::remove_file(&out); return Err(err.to_string()); }
     let fps = info.video.as_ref().map_or(30.0, |v| if v.fps_nominal > 0.0 { v.fps_nominal } else { v.fps });
     let tc = (cfg.metadata && !info.timecode.is_empty()).then(|| command::shift_timecode(&info.timecode, cuts[0].0, fps));
     let plan = Plan { args: command::concat_args(&list, &out, info, &cfg, tc.as_deref()), warnings: vec![], output: out.clone(), width: 0, height: 0 };

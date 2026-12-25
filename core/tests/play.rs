@@ -134,3 +134,25 @@ fn proxy_file() {
     let pi = probe(&fp, &out).unwrap();
     assert!((pi.duration - 4.0).abs() < 0.05, "{}", pi.duration);
 }
+
+/// Rota calculada na hora (quadro do player): recebe o texto decodificado e devolve os bytes, ou 500 com o erro.
+#[test]
+fn computed_route() {
+    use std::io::{Read, Write};
+    let srv = mec_core::play::Server::start("ffmpeg".into(), |_, _| {}).unwrap();
+    let url = srv.make("frame", |q| if q == "{\"nome\":\"ação\"}" { Ok(vec![0, 1, 2, 255]) } else { Err(format!("pedido: {q}")) });
+    let get = |q: &str| {
+        let rest = url.trim_start_matches("http://"); let (host, path) = rest.split_once('/').unwrap();
+        let mut s = std::net::TcpStream::connect(host).unwrap();
+        s.write_all(format!("GET /{path}?{q} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+        let mut b = Vec::new(); s.read_to_end(&mut b).unwrap();
+        let i = b.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        (String::from_utf8_lossy(&b[..i]).into_owned(), b[i + 4..].to_vec())
+    };
+    let (h, b) = get("%7B%22nome%22%3A%22a%C3%A7%C3%A3o%22%7D");
+    assert!(h.starts_with("HTTP/1.1 200") && h.contains("Access-Control-Allow-Origin: *"), "{h}");
+    assert_eq!(b, [0, 1, 2, 255]);
+    let (h, b) = get("no-viewer%21");
+    assert!(h.starts_with("HTTP/1.1 500"), "{h}");
+    assert_eq!(b, b"pedido: no-viewer!");
+}

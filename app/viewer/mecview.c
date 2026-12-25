@@ -73,6 +73,9 @@ typedef struct Clip {
 
 void play_serve(void);
 void play_stop(void);
+void play_drop(const char *path);
+int h264_na_cpu(const AVCodecParameters *p);
+extern volatile long play_live;
 
 static Clip clips[MAX_CLIPS];
 static unsigned long long tick = 0;
@@ -135,7 +138,7 @@ static int open_decoder(Clip *c, int hw) {
     c->dec->opaque = c;
     c->dec->get_format = pick_format;
     c->hw_fmt = AV_PIX_FMT_NONE;
-    if (hw) {
+    if (hw && !h264_na_cpu(st->codecpar)) {
 #ifdef _WIN32
         const char *names[] = { "d3d11va", "cuda", NULL };
 #else
@@ -171,6 +174,7 @@ static void cmd_open(long long id, int hw, const char *path) {
     if (!c) { /* fecha o mais antigo */
         c = &clips[0];
         for (int i = 1; i < MAX_CLIPS; i++) if (clips[i].touched < c->touched) c = &clips[i];
+        play_drop(c->fmt->url);   /* o play também solta, senão o arquivo fica preso no Windows */
         close_clip(c);
     }
     int r = avformat_open_input(&c->fmt, path, NULL, NULL);
@@ -204,6 +208,10 @@ static void do_seek(Clip *c, int64_t ts) {
     c->last_ts = AV_NOPTS_VALUE;
 }
 
+/* Correndo do quadro-chave até o alvo: antes de skip_to, quadros que nenhum outro usa (B) não são decodificados. */
+static int64_t skip_to = AV_NOPTS_VALUE;
+static int nskip = 0; /* pacotes mandados com o pulo ligado */
+
 /* Próximo quadro do decodificador (na placa ou na CPU). 0 = saiu um; AVERROR_EOF = acabou o arquivo. */
 static int decode_next(Clip *c, AVFrame *f) {
     for (;;) {
@@ -221,13 +229,22 @@ static int decode_next(Clip *c, AVFrame *f) {
         r = av_read_frame(c->fmt, pkt);
         if (r == AVERROR_EOF) { avcodec_send_packet(c->dec, NULL); c->sent_eof = 1; continue; }
         if (r < 0) return r;
-        if (pkt->stream_index == c->vs) avcodec_send_packet(c->dec, pkt);
+        if (pkt->stream_index == c->vs) {
+            int skip = skip_to != AV_NOPTS_VALUE && pkt->pts != AV_NOPTS_VALUE && pkt->pts < skip_to;
+            c->dec->skip_frame = skip ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+            nskip += skip;
+            avcodec_send_packet(c->dec, pkt);
+        }
         av_packet_unref(pkt);
     }
 }
 
-/* Lê até sair o quadro que cobre `target`. Devolve o quadro (na placa ou na CPU) em `out`. */
-static int decode_to(Clip *c, int64_t target, AVFrame *out, int *ndec) {
+/* Lê até sair o quadro que cobre `target`. Devolve o quadro (na placa ou na CPU) em `out`.
+   `fast`: pula os quadros B até 0,25 s antes do alvo. *doubt = 1: não havia quadro bem no alvo (buraco de
+   quadros ou fim do arquivo) e um dos pulados podia ser o certo: quem chamou lê de novo sem pular. */
+static int decode_to(Clip *c, int64_t target, AVFrame *out, int *ndec, int fast, int *doubt) {
+    int64_t lim = target - (int64_t)(0.25 / av_q2d(c->tb)), tprev = INT64_MIN;
+    skip_to = fast ? lim : AV_NOPTS_VALUE; nskip = 0;
     AVFrame *f = av_frame_alloc(), *prev = av_frame_alloc();
     int r = 0, found = 0, have_prev = 0;
     while (!found) {
@@ -242,10 +259,12 @@ static int decode_to(Clip *c, int64_t target, AVFrame *out, int *ndec) {
             found = 1;
             break;
         }
-        av_frame_unref(prev); av_frame_move_ref(prev, f); have_prev = 1;
+        av_frame_unref(prev); av_frame_move_ref(prev, f); have_prev = 1; tprev = ts;
     }
     /* fim do arquivo antes do alvo: o último quadro */
     if (!found && have_prev) { av_frame_move_ref(out, prev); found = 1; }
+    skip_to = AV_NOPTS_VALUE;
+    *doubt = nskip && tprev < lim && !(found && llabs(out->best_effort_timestamp - target) <= c->half);
     av_frame_free(&f); av_frame_free(&prev);
     return found ? 0 : (r < 0 ? r : AVERROR_EOF);
 }
@@ -425,6 +444,17 @@ static int pf_step(void) {
     return 1;
 }
 
+/* Lê de novo a partir do ponto atual, sem pular quadros, e troca `raw` se o achado for mais perto do alvo. */
+static void closer(Clip *c, int64_t target, AVFrame *raw, int *r, int *ndec, int tie) {
+    AVFrame *alt = av_frame_alloc();
+    int doubt = 0, r2 = decode_to(c, target, alt, ndec, 0, &doubt);
+    if (r2 >= 0) {
+        int64_t a = llabs(alt->best_effort_timestamp - target), b = *r < 0 ? INT64_MAX : llabs(raw->best_effort_timestamp - target);
+        if (a < b || (tie && a == b)) { av_frame_unref(raw); av_frame_move_ref(raw, alt); *r = r2; }
+    }
+    av_frame_free(&alt);
+}
+
 static void cmd_frame(long long id, double t, const char *desc) {
     int64_t t0 = av_gettime_relative();
     Clip *c = find_clip(id);
@@ -448,12 +478,18 @@ static void cmd_frame(long long id, double t, const char *desc) {
         AVFrame *raw = av_frame_alloc();
         int64_t td = av_gettime_relative();
         seeked = position(c, target);
-        r = decode_to(c, target, raw, &ndec);
-        /* o pulo caiu depois do alvo (índice ruim): volta 2 s e tenta de novo */
-        if (r >= 0 && seeked && raw->best_effort_timestamp > target + c->half) {
-            av_frame_unref(raw);
-            do_seek(c, target - (int64_t)(2.0 / av_q2d(c->tb)));
-            r = decode_to(c, target, raw, &ndec);
+        int doubt = 0;
+        r = decode_to(c, target, raw, &ndec, 1, &doubt);
+        if (doubt) {
+            do_seek(c, target); seeked = 1;
+            closer(c, target, raw, &r, &ndec, 1);
+        }
+        /* o pulo caiu depois do alvo (índice ruim): volta cada vez mais e fica com o quadro mais perto */
+        for (double back = 2; seeked && back <= 64 && (r < 0 || raw->best_effort_timestamp > target + c->half); back *= 2) {
+            int64_t ts = target - (int64_t)(back / av_q2d(c->tb));
+            do_seek(c, FFMAX(ts, c->start));
+            closer(c, target, raw, &r, &ndec, 0);
+            if (ts <= c->start) break;
         }
         t_dec = ms_since(td);
         if (r < 0) { av_frame_free(&raw); reply_err("decode", r); return; }
@@ -529,6 +565,8 @@ int main(void) {
         if (!has_line()) {
             if (!fill(0)) break;
             if (!has_line()) {
+                /* tocando: a placa e o processador são do play; a leitura antecipada continua depois */
+                if (play_live && pf.stage != PF_IDLE) { av_usleep(5000); continue; }
                 if (pf_step()) continue;
                 if (!fill(1)) break;
                 if (!has_line()) continue;

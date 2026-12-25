@@ -64,6 +64,8 @@ pub struct Job {
     pub name: String,
     /// Modelo do nome ({usuario}_{titulo}_{id}...), montado com o que o site informa. Vazio: o título do vídeo.
     pub name_tpl: String,
+    /// Leitura do link já feita (JSON do yt-dlp): pula a extração. None = lê de novo.
+    pub info_json: Option<PathBuf>,
 }
 
 /// Nome do arquivo pelo modelo: {usuario}/{user}, {titulo}/{title}, {id}/{link}, {site}, {data}/{date},
@@ -233,7 +235,11 @@ fn num(s: &str) -> Option<f64> { s.trim().parse::<f64>().ok().filter(|x| x.is_fi
 /// Argumentos do yt-dlp. Tudo que sai vai para `work`; depois o arquivo é movido para a pasta final.
 pub fn ytdlp_args(job: &Job, t: &Tools, work: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["--ignore-config", "--no-playlist", "--newline", "--no-colors", "--no-mtime", "--windows-filenames",
-        "--no-simulate", "--progress", "--encoding", "utf-8", "--progress-delta", "0.25", "--retries", "5", "--fragment-retries", "5"]
+        "--no-simulate", "--progress", "--encoding", "utf-8", "--progress-delta", "0.25", "--retries", "5", "--fragment-retries", "5",
+        // sites em pedaços (HLS/DASH, como o X): 4 ao mesmo tempo
+        "--concurrent-fragments", "4",
+        // acerta o arquivo mesmo quando ele já estava baixado (app fechado no meio do acerto)
+        "--fixup", "force"]
         .iter().map(|s| s.to_string()).collect();
     a.extend(["--ffmpeg-location".into(), t.ffmpeg.to_string_lossy().into_owned()]);
     if let Some(d) = &t.deno { a.extend(["--js-runtimes".into(), format!("deno:{}", d.display())]); }
@@ -287,8 +293,10 @@ pub fn ytdlp_args(job: &Job, t: &Tools, work: &Path) -> Vec<String> {
     a.extend(["--progress-template".into(),
         format!("download:{P}P %(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s")]);
     a.extend(["--progress-template".into(), format!("postprocess:{P}Q %(progress.postprocessor)s|%(progress.status)s")]);
-    a.push("--".into());
-    a.push(split_referer(job.url.trim()).0);
+    match &job.info_json {
+        Some(f) => a.extend(["--load-info-json".into(), f.to_string_lossy().into_owned()]),
+        None => { a.push("--".into()); a.push(split_referer(job.url.trim()).0); }
+    }
     a
 }
 
@@ -618,7 +626,8 @@ pub fn web_args(info: &MediaInfo, input: &Path, output: &Path, enc: &Encoder) ->
             vf.push("format=yuv420p".into());
             a.extend(["-vf".into(), vf.join(",")]);
             match enc {
-                Encoder::Nvenc => a.extend(["-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-profile:v", "high"].map(String::from)),
+                // p4: em 4K é quase 2x mais rápido que o p5, com o mesmo tamanho e a mesma nota de qualidade (VMAF, dez/2026)
+                Encoder::Nvenc => a.extend(["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "20", "-b:v", "0", "-profile:v", "high"].map(String::from)),
                 Encoder::Cpu { .. } => a.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-profile:v", "high"].map(String::from)),
             }
             if !v.hdr.is_empty() || v.primaries.is_empty() {
@@ -680,6 +689,27 @@ pub fn self_update(ytdlp: &Path) -> Result<String, String> {
     version(ytdlp).ok_or_else(|| "yt-dlp not working after update".into())
 }
 
+/// Marca na pasta de trabalho: o que está nela pode ser aproveitado na próxima vez (app fechado ou queda de energia).
+pub const KEEP: &str = "continuar.mark";
+
+/// Já baixou e vai converter: garante o arquivo no disco e marca a pasta. Se o PC cair no meio da conversão,
+/// só a conversão recomeça.
+fn keep_download(work: &Path, f: &Path) {
+    if std::fs::OpenOptions::new().write(true).open(f).and_then(|x| x.sync_all()).is_ok() { let _ = std::fs::write(work.join(KEEP), ""); }
+}
+
+/// Começo do download: com a marca, limpa só o que ficou pela metade; sem ela (ou em áudio), começa do zero.
+fn open_work(work: &Path, kind: Kind) {
+    let mark = work.join(KEEP);
+    if mark.is_file() && matches!(kind, Kind::Video | Kind::Gif) {
+        let _ = std::fs::remove_file(&mark);
+        for e in std::fs::read_dir(work).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            if n.starts_with("web-") || n.starts_with("gif-") || n.contains(".temp.") { let _ = std::fs::remove_file(e.path()); }
+        }
+    } else { let _ = std::fs::remove_dir_all(work); }
+}
+
 /// O app está fechando: os downloads param, mas as pastas de trabalho ficam para continuar depois.
 pub static CLOSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -724,8 +754,13 @@ impl Drop for Turn<'_> {
 /// Baixa um link. Bloqueia até terminar; `h.cancel` + `h.children` param no meio.
 /// `work` é uma pasta só deste download (apagada no fim, com o que sobrar).
 pub fn run(job: &Job, t: &Tools, work: &Path, h: &Hooks, on: &(dyn Fn(Event) + Sync)) -> Result<Done, String> {
-    let _ = std::fs::remove_dir_all(work);
+    // só aproveita a pasta se o pedido for o mesmo: com outra qualidade, o pedaço baixado é de outro arquivo
+    let sig = format!("{:?}|{}|{}|{:?}", job.kind, job.web, job.height, job.section);
+    let ask = work.join("pedido.mark");
+    if std::fs::read_to_string(&ask).map_or(true, |s| s != sig) { let _ = std::fs::remove_file(work.join(KEEP)); }
+    open_work(work, job.kind);
     std::fs::create_dir_all(work).map_err(|e| e.to_string())?;
+    let _ = std::fs::write(&ask, &sig);
     std::fs::create_dir_all(&job.dest).map_err(|e| format!("{e} ({})", job.dest.display()))?;
     let res = run_inner(job, t, work, h, on);
     // app fechando: o que já baixou fica, para continuar na próxima abertura
@@ -814,19 +849,23 @@ fn run_inner(job: &Job, t: &Tools, work: &Path, h: &Hooks, on: &(dyn Fn(Event) +
         (false, Some((x, y))) if job.kind != Kind::Thumb => format!("{chosen} ({}-{})", section_label(x), section_label(y)),
         _ => chosen,
     };
+    let single = files.len() == 1;
     for f in files {
+        // tamanho do que está esperando converter (a tela limita quanto fica acumulado no disco)
+        let raw = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
         let stem = if chosen.is_empty() { f.file_stem().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default() } else { chosen.clone() };
         let ext = f.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
         let finished = if job.kind == Kind::Gif && !is_image(&f) && ext != "gif" {
             let info = probe(&t.ffprobe, &f).map_err(|e| format!("output check failed: {e}"))?;
             if info.video.is_none() { return Err("no-video".into()); }
+            if single { keep_download(work, &f); }
             let dest = free_path(&job.dest, &stem, "gif");
             let tmp = work.join(format!("gif-{}.gif", out.files.len()));
             let p = crate::preset::Preset { kind: "gif".into(), gif: job.gif.clone(), hdr_to_sdr: true, ..Default::default() };
             let plan = crate::command::build_gif(&info, &p, &tmp, &[]);
-            on(Event::Step(Step { stage: "gif".into(), p: 0.0, done: 0, total: 0, speed: 0.0, eta: None }));
-            let progress = |tk: &Tick| on(Event::Step(Step { stage: "gif".into(), p: tk.p, done: 0, total: 0, speed: tk.speed, eta: tk.eta }));
-            let hh = Hooks { id: h.id, children: h.children, cancel: h.cancel, progress: &progress, log: h.log, started: h.started };
+            on(Event::Step(Step { stage: "gif".into(), p: 0.0, done: 0, total: raw, speed: 0.0, eta: None }));
+            let progress = |tk: &Tick| on(Event::Step(Step { stage: "gif".into(), p: tk.p, done: 0, total: raw, speed: tk.speed, eta: tk.eta }));
+            let hh = Hooks { id: h.id, children: h.children, cancel: h.cancel, progress: &progress, log: h.log, started: h.started, finished: h.finished };
             (h.log)(&format!("download | {} | gif | ffmpeg {}", job.url, plan.args.join(" ")));
             run_ffmpeg(&t.ffmpeg, &plan, info.duration, "gif", &hh)?;
             if !tmp.is_file() { return Err("output check failed: no gif".into()); }
@@ -842,13 +881,14 @@ fn run_inner(job: &Job, t: &Tools, work: &Path, h: &Hooks, on: &(dyn Fn(Event) +
             // já é .mp4 H.264 + AAC: só reorganiza (índice no começo), leva um segundo
             let label = if mode == "encode" { "web" } else { "remux" };
             // converter é pesado: um por vez. Reorganizar é rápido e não espera.
+            if mode == "encode" && single { keep_download(work, &f); }
             let _turn = if mode == "encode" {
-                let wait = || on(Event::Step(Step { stage: "web-wait".into(), p: 0.0, done: 0, total: 0, speed: 0.0, eta: None }));
+                let wait = || on(Event::Step(Step { stage: "web-wait".into(), p: 0.0, done: 0, total: raw, speed: 0.0, eta: None }));
                 Some(WEB_LINE.enter(h.cancel, wait).ok_or("cancelled")?)
             } else { None };
-            on(Event::Step(Step { stage: label.into(), p: 0.0, done: 0, total: 0, speed: 0.0, eta: None }));
-            let progress = |tk: &Tick| on(Event::Step(Step { stage: label.into(), p: tk.p, done: 0, total: 0, speed: tk.speed, eta: tk.eta }));
-            let hh = Hooks { id: h.id, children: h.children, cancel: h.cancel, progress: &progress, log: h.log, started: h.started };
+            on(Event::Step(Step { stage: label.into(), p: 0.0, done: 0, total: raw, speed: 0.0, eta: None }));
+            let progress = |tk: &Tick| on(Event::Step(Step { stage: label.into(), p: tk.p, done: 0, total: raw, speed: tk.speed, eta: tk.eta }));
+            let hh = Hooks { id: h.id, children: h.children, cancel: h.cancel, progress: &progress, log: h.log, started: h.started, finished: h.finished };
             (h.log)(&format!("download | {} | {mode} | ffmpeg {}", job.url, args.join(" ")));
             let plan = Plan { args, output: tmp.clone(), ..Default::default() };
             run_ffmpeg(&t.ffmpeg, &plan, info.duration, label, &hh)?;
@@ -904,7 +944,7 @@ pub fn leftovers(work: &Path) -> Vec<PathBuf> {
         .filter(|p| {
             let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
             !(name.ends_with(".part") || name.ends_with(".ytdl") || name.contains(".temp.") || name.contains(".part-frag")
-              || name.starts_with("web-") || name.ends_with(".json") || is_image(p) || name.ends_with(".srt") || name.ends_with(".vtt"))
+              || name.starts_with("web-") || name.ends_with(".mark") || name.ends_with(".json") || is_image(p) || name.ends_with(".srt") || name.ends_with(".vtt"))
         })
         .map(|p| (std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0), p))
         .collect();
@@ -1193,5 +1233,41 @@ mod line_tests {
         });
         drop(first);
         assert!(line.enter(&no, || panic!("não devia esperar")).is_some());
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    #[test]
+    fn work_folder_is_kept_only_with_the_mark() {
+        let w = std::env::temp_dir().join(format!("mec-keep-{}", std::process::id()));
+        let fill = || {
+            std::fs::create_dir_all(&w).unwrap();
+            for f in ["Titulo.mkv", "Titulo.f401.mp4.part", "Titulo.temp.mkv", "web-0.mp4"] { std::fs::write(w.join(f), "x").unwrap(); }
+        };
+        let names = || { let mut v: Vec<String> = std::fs::read_dir(&w).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect(); v.sort(); v };
+        // sem a marca: começa do zero
+        fill(); open_work(&w, Kind::Video); assert!(!w.exists());
+        // com a marca: fica o que baixou, sai o que estava pela metade, e a marca some
+        fill(); keep_download(&w, &w.join("Titulo.mkv")); open_work(&w, Kind::Video);
+        assert_eq!(names(), ["Titulo.f401.mp4.part", "Titulo.mkv"]);
+        // áudio nunca aproveita
+        std::fs::write(w.join(KEEP), "").unwrap(); open_work(&w, Kind::Audio); assert!(!w.exists());
+        // a marca não é confundida com o vídeo
+        fill(); std::fs::write(w.join(KEEP), "").unwrap(); assert_eq!(leftovers(&w).len(), 1);
+        let _ = std::fs::remove_dir_all(&w);
+    }
+
+    #[test]
+    fn saved_link_reading_replaces_the_url() {
+        let t = Tools { ytdlp: "yt-dlp".into(), deno: None, ffmpeg: "ffmpeg".into(), ffprobe: "ffprobe".into(), encoder: Encoder::Nvenc, cache: None, cookies: None };
+        let j = Job { url: "https://youtu.be/abc".into(), dest: "/d".into(), ..Default::default() };
+        let a = ytdlp_args(&j, &t, Path::new("/w"));
+        assert_eq!(a[a.len() - 2..], ["--".to_string(), "https://youtu.be/abc".to_string()]);
+        let b = ytdlp_args(&Job { info_json: Some("/i/x.json".into()), ..j }, &t, Path::new("/w"));
+        assert_eq!(b[b.len() - 2..], ["--load-info-json".to_string(), "/i/x.json".to_string()]);
+        assert!(!b.iter().any(|x| x.contains("youtu.be")));
     }
 }

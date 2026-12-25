@@ -35,10 +35,15 @@ pub struct Downloads {
 
 impl Downloads {
     /// Ao fechar o app: para tudo.
-    pub fn stop_all(&self) {
+    pub fn stop_all(&self, app: &AppHandle) {
         download::CLOSING.store(true, Ordering::SeqCst);
         for c in self.cancel.lock().unwrap().values() { c.store(true, Ordering::SeqCst); }
         for c in self.children.lock().unwrap().values_mut() { download::kill_tree(c); }
+        // o que já baixou é aproveitado na próxima abertura
+        for id in self.cancel.lock().unwrap().keys() {
+            let d = tools_dir(app).join("work").join(id.to_string());
+            if d.is_dir() { let _ = std::fs::write(d.join(download::KEEP), ""); }
+        }
     }
 }
 
@@ -46,6 +51,9 @@ fn tools_dir(app: &AppHandle) -> PathBuf {
     app.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("MecEncoder")).join("downloader")
 }
 fn ytdlp_path(app: &AppHandle) -> PathBuf { tools_dir(app).join(format!("yt-dlp{EXE}")) }
+/// Leituras de link guardadas (JSON do yt-dlp): "Escolher qualidade" lê o link e o download aproveita.
+fn info_dir(app: &AppHandle) -> PathBuf { tools_dir(app).join("info") }
+fn info_file(app: &AppHandle, url: &str) -> PathBuf { info_dir(app).join(format!("{:x}.json", Sha256::digest(url.trim().as_bytes()))) }
 fn deno_path(app: &AppHandle) -> PathBuf { tools_dir(app).join(format!("deno{EXE}")) }
 
 /// Pasta padrão: Downloads\Mec Encoder.
@@ -179,7 +187,12 @@ pub async fn dl_start(app: AppHandle, state: State<'_, AppState>, id: u64, url: 
                         cache: Some(tools_dir(&app).join("cache")), cookies };
     let dest = dest.filter(|d| !d.as_os_str().is_empty()).unwrap_or_else(|| default_dir(&app));
     let kind = match kind.as_str() { "audio" => Kind::Audio, "thumb" => Kind::Thumb, "gif" => Kind::Gif, _ => Kind::Video };
-    let job = Job { url, kind, web, audio, dest, height: height.unwrap_or(0), subs: subs.unwrap_or_default(), thumb: thumb.unwrap_or(false),
+    // leitura do link feita há pouco (os links do vídeo vencem): não lê de novo
+    // (com legenda pedida lê de novo: a leitura guardada não traz todas)
+    let no_subs = subs.as_ref().map_or(true, |s| s.is_empty());
+    let info_json = Some(info_file(&app, &url)).filter(|_| no_subs).filter(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok()
+        .and_then(|t| t.elapsed().ok()).map_or(false, |d| d < Duration::from_secs(30 * 60)));
+    let mut job = Job { url, info_json, kind, web, audio, dest, height: height.unwrap_or(0), subs: subs.unwrap_or_default(), thumb: thumb.unwrap_or(false),
                     section: section.filter(|v| v.len() == 2 && v[1] > v[0]).map(|v| (v[0], v[1])), gif: gif.unwrap_or_default(),
                     name: name.unwrap_or_default(), name_tpl: name_tpl.unwrap_or_default() };
     let work = tools_dir(&app).join("work").join(id.to_string());
@@ -187,15 +200,25 @@ pub async fn dl_start(app: AppHandle, state: State<'_, AppState>, id: u64, url: 
     let cancel = Arc::new(AtomicBool::new(false));
     dls.cancel.lock().unwrap().insert(id, cancel.clone());
     let res = tauri::async_runtime::spawn_blocking(move || {
+        // já passou do download: um erro daqui em diante não se resolve lendo o link de novo
+        let late = AtomicBool::new(false);
         let emit = |ev: Event| {
+            if let Event::Step(s) = &ev { if matches!(s.stage.as_str(), "web" | "web-wait" | "remux" | "gif") { late.store(true, Ordering::SeqCst); } }
             let _ = match ev {
                 Event::Meta(m) => app.emit("dl-event", json!({ "id": id, "meta": m })),
                 Event::Step(s) => app.emit("dl-event", json!({ "id": id, "step": s })),
             };
         };
         let logf = |s: &str| log(&app, s);
-        let h = Hooks { id, children: &dls.children, cancel: &cancel, progress: &|_| {}, log: &logf, started: &|_| {} };
+        let h = Hooks { id, children: &dls.children, cancel: &cancel, progress: &|_| {}, log: &logf, started: &|_| {}, finished: &|_| {} };
         let mut r = download::run(&job, &tools, &work, &h, &emit);
+        // a leitura guardada venceu (ou o site não a aceitou): refaz pelo link
+        if let Some(f) = job.info_json.take() {
+            let _ = std::fs::remove_file(&f);
+            let again = !late.load(Ordering::SeqCst) && matches!(&r, Err(e) if e != "cancelled" && !e.starts_with("output check")
+                && !matches!(mec_core::command::explain(e), "disk-full" | "no-permission" | "path-long" | "file-busy"));
+            if again && !cancel.load(Ordering::SeqCst) && !download::CLOSING.load(Ordering::SeqCst) { r = download::run(&job, &tools, &work, &h, &emit); }
+        }
         // o site mudou: atualiza o yt-dlp e tenta mais uma vez
         if matches!(&r, Err(e) if e.starts_with("dl-broken")) && !cancel.load(Ordering::SeqCst) {
             emit(Event::Step(download::Step { stage: "update".into(), p: 0.0, done: 0, total: 0, speed: 0.0, eta: None }));
@@ -258,6 +281,7 @@ pub fn dl_accounts(app: AppHandle) -> Value {
 #[tauri::command]
 pub fn dl_logout(app: AppHandle, site: String) {
     let _ = std::fs::remove_file(account_file(&app, &site));
+    let _ = std::fs::remove_dir_all(info_dir(&app));   // leituras feitas com a conta não valem mais
 }
 
 fn read_cookies(w: &tauri::WebviewWindow, url: &str) -> Vec<download::Cookie> {
@@ -302,6 +326,7 @@ pub async fn dl_login(app: AppHandle, site: String, title: String) -> Result<(),
             }
             let _ = std::fs::create_dir_all(accounts_dir(&app2));
             let saved = std::fs::write(account_file(&app2, id), text).is_ok();
+            let _ = std::fs::remove_dir_all(info_dir(&app2));   // leituras feitas sem a conta não valem mais
             let _ = w.close();
             break saved;
         };
@@ -406,6 +431,11 @@ pub async fn dl_info(app: AppHandle, state: State<'_, AppState>, url: String) ->
         r => r?,
     };
     let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let one = v.get("_type").and_then(|t| t.as_str()).map_or(true, |t| t == "video");
+    if one && v.get("formats").and_then(|f| f.as_array()).map_or(false, |f| !f.is_empty()) && v.get("is_live").and_then(|x| x.as_bool()) != Some(true) {
+        let _ = std::fs::create_dir_all(info_dir(&app));
+        let _ = std::fs::write(info_file(&app, &url), &text);
+    }
     let pick = |o: &Value, keys: &[&str]| -> Value {
         let mut m = serde_json::Map::new();
         for k in keys { if let Some(x) = o.get(*k) { if !x.is_null() { m.insert((*k).to_string(), x.clone()); } } }
@@ -525,6 +555,7 @@ fn clipboard_text() -> Option<String> { None }
 /// Pastas de trabalho que sobraram (app fechado no meio de um download).
 /// Sobras de downloads: sai tudo, menos o que está pendente (downloads.json) e vai continuar.
 pub fn clean_work(app: &AppHandle) {
+    let _ = std::fs::remove_dir_all(info_dir(app));
     let keep: Vec<String> = crate::store::load_downloads(app).as_array().into_iter().flatten()
         .filter_map(|d| d["id"].as_u64()).map(|id| id.to_string()).collect();
     for e in std::fs::read_dir(tools_dir(app).join("work")).into_iter().flatten().flatten() {

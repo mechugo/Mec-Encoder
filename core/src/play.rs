@@ -286,11 +286,14 @@ pub enum Event {
 }
 
 type Callback = dyn Fn(&str, Event) + Send + Sync;
+/// Resposta calculada na hora (quadro do player): recebe o que vem depois do '?', já decodificado.
+pub type Maker = dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync;
 
 #[derive(Clone)]
 enum Route {
     File(PathBuf),
     Live(Vec<String>),
+    Make(Arc<Maker>),
 }
 
 struct Inner {
@@ -351,6 +354,12 @@ impl Server {
         self.url(key)
     }
 
+    /// Resposta calculada a cada pedido em `key`; devolve a URL (o pedido vai depois do '?').
+    pub fn make(&self, key: &str, f: impl Fn(&str) -> Result<Vec<u8>, String> + Send + Sync + 'static) -> String {
+        self.inner.routes.lock().unwrap().insert(key.to_string(), Route::Make(Arc::new(f)));
+        self.url(key)
+    }
+
     /// Conversão ao vivo em `key` (para a anterior desta chave); devolve a URL (nova a cada vez).
     pub fn live(&self, key: &str, args: Vec<String>) -> String {
         self.stop(key);
@@ -374,6 +383,21 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) { self.stop_all(); }
+}
+
+/// %XX → texto (UTF-8).
+fn unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) { o.push(v); i += 3; continue; }
+        }
+        o.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&o).into_owned()
 }
 
 fn reply(st: &mut TcpStream, status: &str, headers: &[(&str, String)], len: Option<u64>) -> io::Result<()> {
@@ -449,6 +473,14 @@ fn handle(inner: Arc<Inner>, mut st: TcpStream) -> io::Result<()> {
     match route {
         Some(Route::File(p)) => serve_file(&mut st, &p, range.as_deref(), method == "HEAD"),
         Some(Route::Live(args)) => serve_live(&inner, key, &mut st, &args, range.as_deref(), method == "HEAD"),
+        Some(Route::Make(f)) => {
+            let (status, body) = match f(&unescape(target.split_once('?').map_or("", |(_, q)| q))) {
+                Ok(b) => ("200 OK", b),
+                Err(e) => ("500 Internal Server Error", e.into_bytes()),
+            };
+            reply(&mut st, status, &[("Content-Type", "application/octet-stream".into()), ("Cache-Control", "no-store".into())], Some(body.len() as u64))?;
+            if method == "HEAD" { Ok(()) } else { st.write_all(&body) }
+        }
         None => reply(&mut st, "404 Not Found", &[], Some(0)),
     }
 }

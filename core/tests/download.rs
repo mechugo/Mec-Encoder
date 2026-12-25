@@ -33,7 +33,7 @@ fn setup() -> Option<(Tools, PathBuf)> {
 fn get(t: &Tools, job: &Job, work: &Path, events: &Mutex<Vec<Event>>) -> Result<download::Done, String> {
     let children = Mutex::new(HashMap::new());
     let cancel = AtomicBool::new(false);
-    let h = Hooks { id: 7, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {} };
+    let h = Hooks { id: 7, children: &children, cancel: &cancel, progress: &|_| {}, log: &|_| {}, started: &|_| {}, finished: &|_| {} };
     download::run(job, t, work, &h, &|e| events.lock().unwrap().push(e))
 }
 
