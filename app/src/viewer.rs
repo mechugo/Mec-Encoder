@@ -120,12 +120,14 @@ impl Viewer {
         let t = t.clamp(0.0, (info.duration - 0.001).max(0.0));
         let mut guard = self.proc.lock().unwrap();
         // uma tentativa de novo se o motor tiver caído
-        for attempt in 0..2 {
+        for attempt in 0..3 {
             if guard.is_none() { *guard = Some(self.start(exe)?); *self.serve.lock().unwrap() = None; }
             let p = guard.as_mut().unwrap();
             match Self::ask(p, id, info, &vf, t, hw) {
                 Ok(mut f) => { f.ms_total = started.elapsed().as_secs_f32() * 1000.0; return Ok(f); }
                 Err(e) if e.starts_with("io:") && attempt == 0 => { let mut dead = guard.take().unwrap(); let _ = dead.child.kill(); let _ = dead.child.wait(); }
+                // o motor guarda poucos vídeos abertos e fecha o mais antigo por conta própria: abre este de novo
+                Err(e) if e.contains("not open") && attempt < 2 => { p.open.remove(&id); }
                 Err(e) => return Err(e),
             }
         }
@@ -231,5 +233,38 @@ impl Viewer {
             let _ = p.child.kill();
             let _ = p.child.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// O motor guarda 4 vídeos abertos: voltar ao primeiro depois de passar por mais vídeos tem que funcionar
+    /// (antes dava "not open", e o app desligava o motor até reiniciar).
+    #[test]
+    fn volta_a_um_video_que_o_motor_fechou() {
+        let bin = Path::new(env!("CARGO_MANIFEST_DIR")).join("bin");
+        let (ff, fp) = (bin.join("ffmpeg.exe"), bin.join("ffprobe.exe"));
+        let Some(exe) = exe_next_to(&ff) else { eprintln!("sem mecview em app/bin, pulando"); return };
+        let d = std::env::temp_dir().join(format!("mec-view-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let infos: Vec<MediaInfo> = (0..7).map(|i| {
+            let f = d.join(format!("v{i}.mp4"));
+            assert!(mec_core::tools::command(&ff).args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30", "-t", "1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p"])
+                .arg(&f).status().unwrap().success());
+            mec_core::probe::probe(&fp, &f).unwrap()
+        }).collect();
+        let v = Viewer::default();
+        let cfg = Preset::defaults().remove(0);
+        for volta in 0..3 {
+            for (i, info) in infos.iter().enumerate() {
+                let t = 0.1 + 0.2 * volta as f64;
+                let f = v.frame(&exe, i as u64 + 1, info, &cfg, t, true, 320, false).unwrap_or_else(|e| panic!("volta {volta}, vídeo {i}: {e}"));
+                assert!(f.width > 0 && !f.rgba.is_empty());
+            }
+        }
+        v.stop();
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

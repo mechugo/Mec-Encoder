@@ -1147,7 +1147,7 @@
     const t = fullDur(q) * S.t; const max = viewMax(q); const key = JSON.stringify([q.id, out, Math.round(t * 30), out ? pvCfg(q) : 0, max]);
     if (key === st.key) return; st.key = key;
     // Cortador: motor do player (sem espera, sem FFmpeg novo a cada clique)
-    if (!VW.off && !q.src.isImage && !q.src.audioOnly) { clearTimeout(st.timer); st.seq++; viewRequest(q, t, max, out); return; }
+    if (!VW.off && !(q.viewErr >= 3) && !q.src.isImage && !q.src.audioOnly) { clearTimeout(st.timer); st.seq++; viewRequest(q, t, max, out); return; }
     const cv = fr.querySelector('canvas.pv-cv'); if (cv) cv.remove();
     clearTimeout(st.timer); st.busy = true;
     st.timer = setTimeout(() => {
@@ -1164,7 +1164,7 @@
   /* Motor do player (Cortador e Converter, os dois lados do Comparar): cada clique ou arraste pede o quadro ao motor, que mantém o
      vídeo aberto e pula direto até ele. Enquanto um quadro está a caminho, guarda só o último pedido. */
   // um pedido por lado: Resultado (out) e Original (in, no Comparar)
-  const VW = { out: { busy: false, want: null }, in: { busy: false, want: null }, off: false, n: 0 };
+  const VW = { out: { busy: false, want: null }, in: { busy: false, want: null }, off: false };
   const viewNote = (line) => { inv('view_note', { line }).catch(() => {}); };
   // RAM da memória de quadros do motor (padrão 2 GB)
   const viewMemGB = () => ([1, 2, 4, 8].includes(+S.set.viewMem) ? +S.set.viewMem : 2);
@@ -1180,6 +1180,7 @@
     V.busy = true; const t0 = performance.now();
     try {
       const buf = await inv('view_frame', { id: w.q.id, cfg: w.cfg, t: w.t, output: w.out, max: w.max });
+      w.q.viewErr = 0;
       const dv = new DataView(buf); const fw = dv.getUint32(0, true); const fh = dv.getUint32(4, true);
       const fr = $(w.out ? '#frame' : '#frameIn');
       if (selItem() === w.q && fr.dataset.id === String(w.q.id) && fw && fh && (w.out || S.cmp)) {
@@ -1198,7 +1199,8 @@
       const msg = String(e && e.message || e);
       console.warn('view', msg);
       // sem o motor (ou erro nele): volta para a prévia por imagem
-      if (msg.includes('no-viewer') || ++VW.n >= 3) VW.off = true;
+      // 3 erros seguidos só tiram o motor deste vídeo; os outros continuam nele (só sem o mecview.exe desliga para todos)
+      if (msg.includes('no-viewer')) VW.off = true; else w.q.viewErr = (w.q.viewErr || 0) + 1;
       ['out', 'in'].forEach((k) => { pvSt[k].key = ''; VW[k].busy = false; VW[k].want = null; pvSt[k].busy = false; });
       const q = selItem(); if (q) requestFrames(q);
       return;
@@ -1959,7 +1961,7 @@
      segue o relógio do som. Se o motor falhar, volta para o player de antes (direto/ao vivo). */
   const glc = document.createElement('canvas'); glc.className = 'pv-vid pv-gl';
   let EP = null;
-  const engOk = (q) => REAL && !VW.off && !!window.MecEnginePlayer && !q.src.audioOnly && !q.src.isImage && !(q.play && q.play.noEngine);
+  const engOk = (q) => REAL && !VW.off && !!window.MecEnginePlayer && !q.src.audioOnly && !q.src.isImage && !(q.play && (q.play.engErr >= 2 || Date.now() < q.play.noEngineUntil));
   // tocando: lado maior do quadro (Automática = o tamanho da tela; com zoom, maior)
   const playMax = (q) => { const d = qPlay(); if (d === 'auto' || !q.src.w) return pzMax(); const o = outDims(q.src, pvCfg(q)); return clamp(Math.round(Math.max(o.w, o.h) / +d), 240, 3840); };
   const RATES = [0.25, 0.5, 1, 1.5, 2, 4];
@@ -2094,7 +2096,11 @@
     if (!PL.on) return;
     const q = PL.q; const t = PL.started ? curSrc() : PL.cur ? PL.cur[0][0] : 0;
     if (mode === 'direct') { q.play.noDirect = true; plRestartAt(t); return; }
-    if (mode === 'engine') { console.warn('engine play', msg); q.play.noEngine = true; if (EP) EP.stop(); glc.remove(); $('#frame').append(vid); if (PL.dir < 0) { playStop(null); return; } plRestartAt(t); return; }
+    if (mode === 'engine') { console.warn('engine play', msg); 
+      // uma falha pode ser passageira: tenta o motor de novo daqui a 30 s; na segunda, este vídeo fica no outro modo
+      q.play.engErr = (q.play.engErr || 0) + 1; q.play.noEngineUntil = Date.now() + 30000;
+      if (REAL) inv('view_note', { line: `motor | play | falhou: ${msg}` }).catch(() => {});
+      if (EP) EP.stop(); glc.remove(); $('#frame').append(vid); if (PL.dir < 0) { playStop(null); return; } plRestartAt(t); return; }
     if (mode === 'live' && PL.hw) { PL.hw = false; plRestartAt(t); return; }
     console.warn('play', msg); toast(L.playFail); playStop(null);
   }
