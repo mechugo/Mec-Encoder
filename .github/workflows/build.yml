@@ -188,8 +188,8 @@ jobs:
           TAG="v$VERSION"
           NOTES="docs/release-notes/$VERSION.md"
           [ -f "$NOTES" ] || echo "Mec Encoder $VERSION" > "$NOTES"
-          # página da release: "How to install" no topo, sempre, e depois as notas da versão
-          sed "s/{version}/$VERSION/g" docs/release-notes/_install.md > page.md; sed "s/^## Mec Encoder /## What's new in /" "$NOTES" >> page.md; PAGE=page.md
+          # página da release: as novidades em cima e, sempre, o "How to install" embaixo
+          sed "s/^## Mec Encoder /## What's new in /" "$NOTES" > page.md; sed "s/{version}/$VERSION/g" docs/release-notes/_install.md >> page.md; PAGE=page.md
           fail() { echo "::error title=Release::$(tr '\n' ' ' < rel.log | cut -c1-1500)"; exit 1; }
           # Pré-lançamento: notas com <!-- prerelease --> (versão ainda não testada). Não vira "latest",
           # então o app não oferece a atualização sozinho; quem quiser testar baixa pela página.

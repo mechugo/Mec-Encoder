@@ -1,3 +1,6 @@
+
+---
+
 ## ⬇️ How to install
 
 **[Download Mec Encoder for Windows](https://github.com/mechugo/Mec-Encoder/releases/download/v{version}/MecEncoder_{version}_x64.msi)**, open the file and follow the steps. That's it.
@@ -14,6 +17,3 @@ If Windows shows "Windows protected your PC", click **More info › Run anyway**
 Install the latest Mec Encoder (.msi) on my PC:
 https://github.com/mechugo/Mec-Encoder/releases/latest
 ```
-
----
-

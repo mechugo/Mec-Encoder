@@ -31,7 +31,7 @@ responda em português, direto, sem jargão.
   (MSI + portátil). Mande ao Hugo o link da execução no GitHub Actions.
 - Para lançar a versão X.Y.Z:
   1. Escreva `docs/release-notes/X.Y.Z.md` **só em inglês** (veja a 0.3.17). O português fica só no bloco `<!-- app ... -->`, que o app mostra.
-     O "How to install" do topo da release vem de `docs/release-notes/_install.md` (o CI junta sozinho). Se editar uma release
+     A release mostra as novidades em cima e o "How to install" **embaixo** (o Hugo quer nessa ordem). Ele vem de `docs/release-notes/_install.md` (o CI junta sozinho). Se editar uma release
      à mão com `gh release edit`, junte também. Manter bem simples e direto.
   2. Suba a versão (sem "-teste") em `app/Cargo.toml`, `cli/Cargo.toml`, `link/Cargo.toml` e `app/tauri.conf.json`.
   3. Coloque as notas no topo do `CHANGELOG.md`, depois de `# Changelog`, com o título `## X.Y.Z`.
