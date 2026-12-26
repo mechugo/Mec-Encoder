@@ -96,7 +96,7 @@
     "message": "Zieh das Symbol, um es auf einer Website zu verschieben."
   },
   "blocked": {
-    "message": "Websites ohne die Schaltfläche"
+    "message": "Websites ohne den Button"
   },
   "blockedAdd": {
     "message": "Hinzufügen"
@@ -120,21 +120,27 @@
     "message": "Auf dieser Website einschalten"
   },
   "blockedNote": {
-    "message": "Nur die Schaltfläche ist ausgeblendet. Mec Encoder funktioniert weiter über das Symbol und den Rechtsklick."
+    "message": "Nur der Button ist ausgeblendet. Mec Encoder funktioniert weiter über das Symbol und den Rechtsklick."
   },
   "offList": {
     "message": "Ausgeschaltete Websites"
   },
   "offNote": {
-    "message": "Mec Encoder macht dort nichts: keine Schaltfläche, kein Download über Symbol oder Rechtsklick."
+    "message": "Mec Encoder macht dort nichts: kein Button, kein Download über Symbol oder Rechtsklick."
   },
   "btnHide": {
-    "message": "Schaltfläche hier ausblenden"
+    "message": "Button hier ausblenden"
   },
   "btnShow": {
-    "message": "Schaltfläche hier anzeigen"
+    "message": "Button hier anzeigen"
   },
   "offHere": {
     "message": "Mec Encoder ist auf dieser Website aus"
+  },
+  "langLabel": {
+    "message": "Sprache"
+  },
+  "langAuto": {
+    "message": "Automatisch (Browser)"
   }
 }

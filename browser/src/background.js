@@ -6,19 +6,45 @@
 // Chrome e Edge: a API se chama chrome.* (o Firefox tem as duas)
 if (typeof globalThis.browser === 'undefined') globalThis.browser = chrome;
 const HOST = 'com.hugomec.mecencoder';
-const t = (k) => browser.i18n.getMessage(k);
+/* Idioma: o do navegador ("auto") ou o escolhido em Avançado. O navegador não deixa trocar o idioma do i18n, então o
+   escolhido vai para o storage (uiText = textos daquele idioma; null = usar o do navegador). O menu, a ajuda e o botão
+   leem dali. Refeito quando a extensão atualiza ou o navegador abre, para os textos nunca ficarem velhos. */
+const LANGS = ['pt_BR', 'en', 'es', 'fr', 'de', 'it', 'ja', 'ko', 'ru', 'zh_CN'];
+let T = null;
+const t = (k) => (T && T[k]) || browser.i18n.getMessage(k);
+let ready = browser.storage.local.get({ uiText: null }).then((v) => { T = v.uiText; }, () => {});
+async function langSync() {
+  const { lang = 'auto' } = await browser.storage.local.get('lang');
+  let use = LANGS.includes(lang) ? lang : '';
+  // qualquer português usa os textos do Brasil (sem isto, só o "pt-BR" exato usaria)
+  if (!use && /^pt\b/i.test(browser.i18n.getUILanguage())) use = 'pt_BR';
+  let uiText = null;
+  if (use) {
+    try {
+      const d = await (await fetch(browser.runtime.getURL(`_locales/${use}/messages.json`))).json();
+      uiText = Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v.message]));
+    } catch { uiText = null; }
+  }
+  await browser.storage.local.set({ uiText });
+  T = uiText;
+  makeMenus();
+  browser.action.setTitle({ title: t('actionTitle') });
+  return uiText;
+}
 const CTX = ['link', 'video', 'audio', 'page'];
 const KINDS = [['video', 'menuVideo'], ['audio', 'menuAudio'], ['gif', 'menuGif']];
 
+// um de cada vez: refazer o menu duas vezes juntas criaria itens repetidos
+let menus = Promise.resolve();
 function makeMenus() {
-  browser.contextMenus.removeAll().then(() => {
+  menus = menus.then(() => browser.contextMenus.removeAll()).then(() => {
     browser.contextMenus.create({ id: 'root', title: t('menuRoot'), contexts: CTX });
     KINDS.forEach(([k, m]) => browser.contextMenus.create({ id: k, parentId: 'root', title: t(m), contexts: CTX }));
     menuShown = null; menuSync();
-  });
+  }).catch(() => {});
 }
-browser.runtime.onInstalled.addListener(makeMenus);
-browser.runtime.onStartup.addListener(makeMenus);
+browser.runtime.onInstalled.addListener(() => { ready = langSync(); });
+browser.runtime.onStartup.addListener(() => { ready = langSync(); });
 
 const isWeb = (u) => /^https?:\/\//i.test(u || '');
 
@@ -30,6 +56,7 @@ async function native(msg) {
 /* Envia para o app e mostra o resultado no ícone (✓ recebido, ! problema). Sem o app conectado, abre a ajuda. */
 async function send(msg, tabId) {
   const r = await native(msg);
+  await ready;
   if (r && r.ok) { badge(tabId, '✓', '#2f9e44', `${t('okTitle')}\n${(r.urls || []).join('\n')}`); return r; }
   const err = (r && r.error) || 'host-missing';
   if (err === 'no-link') { badge(tabId, '!', '#e8590c', t('noLink')); return r; }
@@ -145,6 +172,7 @@ function onMsg(m, sender) {
     return getLists().then((l) => offIn([...l.floatBlocked, ...l.siteOff], siteOf(sender.tab && sender.tab.url)));
   }
   if (m.type === 'site-set') return siteSet(m);
+  if (m.type === 'lang-set') return browser.storage.local.set({ lang: m.lang }).then(langSync);
   if (m.type === 'peek') return native({ action: 'peek', page: m.page || '' });
   if (m.type === 'send') return send({ link: isWeb(m.link) ? m.link : '', page: m.page || '', kind: m.kind || 'video', clip: !!m.clip }, tabId);
   if (m.type === 'help') return browser.tabs.create({ url: browser.runtime.getURL('help.html') });
@@ -153,6 +181,7 @@ function onMsg(m, sender) {
 browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const id = String(info.menuItemId);
   if (!KINDS.some(([k]) => k === id)) return;
+  await ready;
   if (offIn((await getLists()).siteOff, siteOf((tab && tab.url) || info.pageUrl))) { badge(tab && tab.id, '!', '#e8590c', t('offHere')); return; }
   // link > endereço do vídeo (se for um arquivo de verdade, não blob:) > página clicada
   let link = info.linkUrl || (isWeb(info.srcUrl) ? info.srcUrl : '');

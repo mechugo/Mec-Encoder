@@ -7,10 +7,10 @@
 (() => {
   if (window.__mecFloat) return; window.__mecFloat = true;
   const browser = globalThis.browser || chrome;   // Chrome e Edge
-  const t = (k) => browser.i18n.getMessage(k);
+  const t = (k) => (S.uiText && S.uiText[k]) || browser.i18n.getMessage(k);   // idioma escolhido ou o do navegador
   const MIN_W = 200, MIN_H = 120, PAD = 10, SIZE = 32;
   const site = location.hostname.replace(/^www\./, '');
-  const S = { floatCorner: 'top-right', floatBlocked: [], siteOff: [], floatPos: {} };
+  const S = { floatCorner: 'top-right', floatBlocked: [], siteOff: [], floatPos: {}, uiText: null };
   let topOff = window !== window.top;   // num quadro, espera saber se a página em volta está desligada
   const blocked = () => topOff || [...S.floatBlocked, ...S.siteOff].some((d) => site === d || site.endsWith(`.${d}`));
   const askTop = () => { if (window !== window.top) browser.runtime.sendMessage({ type: 'float-top' }).then((r) => { topOff = !!r; if (topOff) hide(); }, () => {}); };
@@ -38,13 +38,17 @@
   svg.append(path); btn.append(svg);
   const menu = document.createElement('div'); menu.className = 'menu';
   root.append(style, btn, menu);
-  btn.title = t('xTitle'); btn.setAttribute('aria-label', t('xTitle'));
   [['video', 'btnQuick'], ['audio', 'btnAudio'], ['gif', 'GIF']].forEach(([kind, key]) => {
-    const b = document.createElement('button'); b.textContent = key === 'GIF' ? 'GIF' : t(key);
+    const b = document.createElement('button'); b.dataset.key = key;
     b.addEventListener('click', (e) => { e.stopPropagation(); hideMenu(); send(kind); });
     menu.append(b);
   });
-  const hint = document.createElement('div'); hint.className = 'hint'; hint.textContent = t('posHint'); menu.append(hint);
+  const hint = document.createElement('div'); hint.className = 'hint'; menu.append(hint);
+  function texts() {
+    btn.title = t('xTitle'); btn.setAttribute('aria-label', t('xTitle')); hint.textContent = t('posHint');
+    menu.querySelectorAll('button').forEach((b) => { b.textContent = b.dataset.key === 'GIF' ? 'GIF' : t(b.dataset.key); });
+  }
+  texts();
   // Só entra na página enquanto o mouse está num vídeo, e sai depois: um elemento estranho parado na página
   // pode fazer a verificação de CAPTCHA (que às vezes ocupa a página inteira) falhar.
   function mount() {
@@ -175,12 +179,13 @@
   }
 
   // ---------- opções (aba Avançado) ----------
-  browser.storage.local.get(S).then((v) => Object.assign(S, v));
+  browser.storage.local.get(S).then((v) => { Object.assign(S, v); texts(); });
   askTop();
   browser.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;
     Object.keys(S).forEach((k) => { if (ch[k]) S[k] = ch[k].newValue !== undefined ? ch[k].newValue : S[k]; });
     if (ch.floatPos && ch.floatPos.newValue === undefined) S.floatPos = {};
+    if (ch.uiText) texts();
     if (ch.floatBlocked || ch.siteOff) askTop();
     if (blocked()) hide(); else if (video) place();
   });

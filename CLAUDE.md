@@ -81,6 +81,8 @@ responda em português, direto, sem jargão.
     ícone e botão direito funcionam) e `siteOff` = "Sites desligados" (nada funciona: sem botão, sem baixar pelo ícone,
     menu do botão direito some). No rodapé do menu: "Esconder o botão neste site" e "Desligar neste site" (mensagem `site-set`).
     Nas duas o script nem entra na página (`excludeMatches`, por causa do CAPTCHA) e a aba recarrega.
+  - Idioma: automático (navegador) ou escolhido em Avançado (`lang`). O background grava os textos em `uiText` no storage;
+    menu, ajuda e botão usam `t()`, que lê dali e cai no `browser.i18n`. Texto novo: nos 10 `_locales`.
   - A atualização mantém as listas (`storage.local`). **Nunca mudar o ID da extensão nem os nomes `floatBlocked`, `siteOff`,
     `floatCorner` e `floatPos`**, senão quem atualiza perde tudo. Remover a extensão apaga; por isso, instalar por cima.
   - Botão direito num link, vídeo ou página: Mec Encoder › vídeo, só o áudio ou GIF.
@@ -100,7 +102,7 @@ responda em português, direto, sem jargão.
   3. Anexar o `.xpi` ao release do app (`gh release upload vX.Y.Z MecEncoder-Firefox-A.B.C.xpi`) e pôr a versão
      nova **no fim** da lista de `browser/firefox-updates.json` (no main). O Firefox atualiza sozinho por esse arquivo
      (`update_url` no manifest; **nunca mudar esse endereço**, senão quem já instalou para de receber).
-     Mudou uma única vez, na 1.4.4, pela troca de conta: quem tem até a 1.4.1 precisa instalar de novo à mão.
+     Mudou uma única vez, na 1.4.5 (1.4.4 se foi assinada), pela troca de conta: quem tem até a 1.4.1 precisa instalar de novo à mão.
   4. Em **todo** release do app, anexar também o `.xpi` mais novo com o nome fixo `MecEncoder-Firefox.xpi`
      (reserva do botão "Instalar extensão" se o GitHub não responder o `firefox-updates.json`).
 - Botão "Instalar extensão" (cartão da aba Baixar, Opções e Novidades): `firefox_install` em `main.rs` lê o último

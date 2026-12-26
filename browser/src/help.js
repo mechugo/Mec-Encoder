@@ -1,3 +1,7 @@
 if (typeof globalThis.browser === 'undefined') globalThis.browser = chrome;   // Chrome e Edge
-document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = browser.i18n.getMessage(el.dataset.i18n); });
-document.title = browser.i18n.getMessage('helpTitle');
+(async () => {
+  const { uiText } = await browser.storage.local.get({ uiText: null });   // idioma escolhido em Avançado
+  const t = (k) => (uiText && uiText[k]) || browser.i18n.getMessage(k);
+  document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  document.title = t('helpTitle');
+})();

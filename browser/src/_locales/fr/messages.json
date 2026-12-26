@@ -136,5 +136,11 @@
   },
   "offHere": {
     "message": "Mec Encoder est désactivé sur ce site"
+  },
+  "langLabel": {
+    "message": "Langue"
+  },
+  "langAuto": {
+    "message": "Automatique (navigateur)"
   }
 }

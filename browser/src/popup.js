@@ -3,10 +3,14 @@ if (typeof globalThis.browser === 'undefined') globalThis.browser = chrome;   //
    Aba Baixar: mostra o link que vai ser baixado (o copiado ou a página) e as opções.
    Aba Avançado: botão em cima dos vídeos (liga/desliga, posição padrão) e as duas listas de sites.
    Embaixo, nas duas abas: esconder o botão no site aberto ou desligar o Mec Encoder nele. */
-const t = (k) => browser.i18n.getMessage(k);
+let T = null;   // textos do idioma escolhido (null = o do navegador)
+const t = (k) => (T && T[k]) || browser.i18n.getMessage(k);
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-$$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+function texts() {
+  $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  $$('.add input').forEach((el) => { el.placeholder = t('blockedPh'); });
+}
 
 let tab = null;
 let peek = { urls: [], from: '', page: '' };
@@ -98,7 +102,6 @@ function renderList(sel, list) {
 }
 [['#foldBtn', 'floatBlocked', 'blkOpen'], ['#foldOff', 'siteOff', 'offOpen']].forEach(([sel, list, key]) => {
   const box = $(sel); const input = box.querySelector('input'); const add = box.querySelector('.small');
-  input.placeholder = t('blockedPh');
   add.addEventListener('click', () => { setSite(list, cleanSite(input.value), true); input.value = ''; });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add.click(); });
   box.addEventListener('toggle', () => browser.storage.local.set({ [key]: box.open }));
@@ -121,6 +124,12 @@ fl.addEventListener('change', async () => {
 });
 // posição padrão nova vale para todos os sites (substitui o que foi arrastado em cada um)
 $$('.corners button').forEach((b) => b.addEventListener('click', () => save({ floatCorner: b.dataset.corner, floatPos: {} }).then(() => renderAdv())));
+
+// ---------- idioma ----------
+$('#lang').addEventListener('change', async () => {
+  T = await browser.runtime.sendMessage({ type: 'lang-set', lang: $('#lang').value });
+  texts(); renderAdv(); render();
+});
 
 // ---------- opções do site aberto (embaixo, nas duas abas) ----------
 function renderSite() {
@@ -157,8 +166,9 @@ async function look() {
 // ---------- início ----------
 (async () => {
   [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  const st = await browser.storage.local.get(Object.assign({ popupTab: 'main', blkOpen: false, offOpen: false }, O));
+  const st = await browser.storage.local.get(Object.assign({ popupTab: 'main', lang: 'auto', uiText: null, blkOpen: false, offOpen: false }, O));
   Object.assign(O, { floatCorner: st.floatCorner, floatBlocked: st.floatBlocked, siteOff: st.siteOff, floatPos: st.floatPos });
+  T = st.uiText; texts(); $('#lang').value = st.lang;
   $('#foldBtn').open = !!st.blkOpen; $('#foldOff').open = !!st.offOpen;
   showTab(st.popupTab);
   renderAdv(await browser.runtime.sendMessage({ type: 'float-get' }));

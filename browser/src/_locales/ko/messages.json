@@ -136,5 +136,11 @@
   },
   "offHere": {
     "message": "이 사이트에서 Mec Encoder가 꺼져 있습니다"
+  },
+  "langLabel": {
+    "message": "언어"
+  },
+  "langAuto": {
+    "message": "자동(브라우저)"
   }
 }
