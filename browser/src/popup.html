@@ -56,12 +56,15 @@
       </div>
       <div class="note" data-i18n="posHint2"></div>
 
-      <div class="label" data-i18n="blocked"></div>
-      <div class="add">
-        <input id="blkInput" type="text" spellcheck="false">
-        <button id="blkAdd" class="small" data-i18n="blockedAdd"></button>
-      </div>
-      <ul id="blkList" class="list"></ul>
+      <!-- fechada por padrão; lembra se ficou aberta -->
+      <details id="blk" class="fold">
+        <summary><span data-i18n="blocked"></span><b id="blkCount"></b><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+        <div class="add">
+          <input id="blkInput" type="text" spellcheck="false">
+          <button id="blkAdd" class="small" data-i18n="blockedAdd"></button>
+        </div>
+        <ul id="blkList" class="list"></ul>
+      </details>
     </div>
   </main>
 

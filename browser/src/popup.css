@@ -76,6 +76,16 @@ header .tabs { margin-left: auto; display: flex; gap: 2px; background: #1f2125; 
 .corners [data-corner="top-center"] i { top: 7px; left: calc(50% - 4.5px); }
 .corners [data-corner="bottom-center"] i { bottom: 7px; left: calc(50% - 4.5px); }
 .note { font-size: 11px; color: #7d8088; margin-top: 6px; }
+.fold { margin-top: 10px; }
+.fold summary { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 11px; color: #9a9ca3; cursor: pointer; list-style: none; border-radius: 5px; }
+.fold summary::-webkit-details-marker { display: none; }
+.fold summary:hover { color: #e9e9ea; }
+.fold summary:focus-visible { outline: 2px solid #4c8dff; }
+.fold summary b { font-weight: 500; padding: 0 6px; border-radius: 8px; background: #2a2d33; }
+.fold summary b:empty { display: none; }
+.fold summary svg { width: 14px; height: 14px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.fold[open] summary svg { transform: rotate(180deg); }
+.fold[open] summary { margin-bottom: 4px; }
 .add { display: flex; gap: 6px; }
 .add input { flex: 1; min-width: 0; background: #1f2125; border: 1px solid #2a2c31; color: #e9e9ea; border-radius: 7px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; }
 .add input:focus { outline: none; border-color: #1f6feb; }

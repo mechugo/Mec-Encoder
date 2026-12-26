@@ -67,6 +67,7 @@ function renderAdv(on) {
   $('#floatOpts').classList.toggle('off', !$('#float').checked);
   $$('.corners button').forEach((b) => b.classList.toggle('on', b.dataset.corner === O.floatCorner));
   renderSite();
+  $('#blkCount').textContent = O.floatBlocked.length || '';
   const ul = $('#blkList'); ul.textContent = '';
   if (!O.floatBlocked.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = t('blockedEmpty'); ul.append(li); }
   O.floatBlocked.forEach((d) => {
@@ -102,6 +103,7 @@ $$('.corners button').forEach((b) => b.addEventListener('click', () => save({ fl
 $('#blkAdd').addEventListener('click', () => { addBlocked(cleanSite($('#blkInput').value)); $('#blkInput').value = ''; });
 $('#blkInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#blkAdd').click(); });
 $('#blkInput').placeholder = t('blockedPh');
+$('#blk').addEventListener('toggle', () => browser.storage.local.set({ blkOpen: $('#blk').open }));
 
 // ---------- "Desligar neste site" (embaixo, nas duas abas) ----------
 // Só aparece com o botão em cima dos vídeos ligado: sem ele a extensão não entra em página nenhuma.
@@ -125,8 +127,9 @@ $('#siteBtn').addEventListener('click', async () => {
 // ---------- início ----------
 (async () => {
   [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  const st = await browser.storage.local.get(Object.assign({ popupTab: 'main' }, O));
+  const st = await browser.storage.local.get(Object.assign({ popupTab: 'main', blkOpen: false }, O));
   Object.assign(O, { floatCorner: st.floatCorner, floatBlocked: st.floatBlocked, floatPos: st.floatPos });
+  $('#blk').open = !!st.blkOpen;
   showTab(st.popupTab);
   renderAdv(await browser.runtime.sendMessage({ type: 'float-get' }));
 
