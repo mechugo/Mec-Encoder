@@ -14,6 +14,7 @@ function makeMenus() {
   browser.contextMenus.removeAll().then(() => {
     browser.contextMenus.create({ id: 'root', title: t('menuRoot'), contexts: CTX });
     KINDS.forEach(([k, m]) => browser.contextMenus.create({ id: k, parentId: 'root', title: t(m), contexts: CTX }));
+    menuShown = null; menuSync();
   });
 }
 browser.runtime.onInstalled.addListener(makeMenus);
@@ -39,7 +40,10 @@ async function send(msg, tabId) {
 
 /* Botão em cima de qualquer vídeo (chave na aba Avançado do menu do ícone, desligado por padrão).
    Ligado = permissão "todos os sites" + script registrado (vale no X também, com o link do post).
-   Sites da lista "Sites desligados" são conferidos pelo próprio script. */
+   Duas listas (os nomes salvos nunca mudam, senão quem atualiza perde a lista dele):
+   - floatBlocked "Sites sem o botão": só o botão some; ícone e botão direito continuam.
+   - siteOff "Sites desligados": nada do Mec Encoder funciona ali.
+   Nas duas o script nem entra na página. */
 const FLOAT = {
   id: 'mec-float-3', all: { origins: ['<all_urls>'] },   // mudou o registro (matches, exclude…)? Suba o número
   // quadros de CAPTCHA: o script nem entra (senão a verificação pode falhar)
@@ -52,7 +56,7 @@ async function floatState() {
   const { float = false } = await browser.storage.local.get('float');
   return float && await browser.permissions.contains(FLOAT.all);
 }
-/* Sites desligados (botão "Desligar neste site" ou a lista em Avançado): o script nem entra na página. */
+const getLists = () => browser.storage.local.get({ floatBlocked: [], siteOff: [] });
 const offIn = (list, host) => (list || []).some((d) => host === d || host.endsWith(`.${d}`));
 const siteOf = (u) => { try { return isWeb(u) ? new URL(u).hostname.replace(/^www\./, '') : ''; } catch { return ''; } };
 function siteMatch(d) {
@@ -64,8 +68,8 @@ let syncing = Promise.resolve();
 const floatSync = () => (syncing = syncing.then(syncNow, syncNow));
 async function syncNow() {
   const on = await floatState();
-  const { floatBlocked = [] } = await browser.storage.local.get('floatBlocked');
-  const exclude = [...FLOAT.exclude, ...floatBlocked.map(siteMatch).filter(Boolean)];
+  const l = await getLists();
+  const exclude = [...new Set([...FLOAT.exclude, ...[...l.floatBlocked, ...l.siteOff].map(siteMatch).filter(Boolean)])];
   const regs = await browser.scripting.getRegisteredContentScripts();
   // versões antigas do registro saem
   const old = regs.filter((r) => r.id.startsWith('mec-float') && r.id !== FLOAT.id).map((r) => r.id);
@@ -84,7 +88,35 @@ async function syncNow() {
 browser.runtime.onStartup.addListener(floatSync);
 browser.runtime.onInstalled.addListener(floatSync);
 browser.permissions.onRemoved.addListener(floatSync);
-browser.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.floatBlocked) floatSync(); });
+browser.storage.onChanged.addListener((ch, area) => { if (area !== 'local' || !(ch.floatBlocked || ch.siteOff)) return; floatSync(); menuSync(); });
+
+/* Põe ou tira um site de uma das listas, refaz o registro e só então recarrega a página aberta (se ela mudou).
+   Um pedido de cada vez, para dois cliques seguidos não apagarem um ao outro. */
+let editing = Promise.resolve();
+const siteSet = (m) => (editing = editing.then(() => editList(m), () => editList(m)));
+async function editList({ list, site, off, exact, tabId, here }) {
+  const all = await getLists();
+  if (!site || !all[list]) return all;
+  if (off) all[list] = [...new Set([...all[list], site])].sort();
+  else all[list] = all[list].filter((d) => (exact ? d !== site : !offIn([d], site)));
+  await browser.storage.local.set({ [list]: all[list] });
+  await floatSync();
+  if (tabId != null && here && offIn([site], here)) await browser.tabs.reload(tabId).catch(() => {});
+  return all;
+}
+
+// Site desligado: o menu do botão direito também some (sem permissão para ver o endereço, o clique é que é recusado)
+let menuShown = null;
+async function menuSync() {
+  const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true }).catch(() => []);
+  const show = !(tab && offIn((await getLists()).siteOff, siteOf(tab.url)));
+  if (show === menuShown) return;
+  menuShown = show;
+  await browser.contextMenus.update('root', { visible: show }).catch(() => { menuShown = null; });
+}
+browser.tabs.onActivated.addListener(menuSync);
+browser.tabs.onUpdated.addListener((id, ch) => { if (ch.url || ch.status === 'loading') menuSync(); });
+browser.windows.onFocusChanged.addListener(menuSync);
 // o menu do ícone fecha quando o Firefox mostra o pedido de permissão: quem liga a chave é este aviso
 browser.permissions.onAdded.addListener(async (p) => {
   if ((p.origins || []).includes('<all_urls>')) { await browser.storage.local.set({ float: true }); floatSync(); }
@@ -110,26 +142,18 @@ function onMsg(m, sender) {
   }
   // quadro dentro de uma página (ex.: login de outro site): vale o que foi escolhido para a página
   if (m.type === 'float-top') {
-    return browser.storage.local.get('floatBlocked').then((v) => offIn(v.floatBlocked, siteOf(sender.tab && sender.tab.url)));
+    return getLists().then((l) => offIn([...l.floatBlocked, ...l.siteOff], siteOf(sender.tab && sender.tab.url)));
   }
-  // "Desligar neste site" / "Ligar neste site": muda a lista, refaz o registro e só então recarrega a página
-  if (m.type === 'site-set') {
-    return browser.storage.local.get('floatBlocked').then(async ({ floatBlocked = [] }) => {
-      const list = m.off ? [...new Set([...floatBlocked, m.site])].sort() : floatBlocked.filter((d) => !offIn([d], m.site));
-      await browser.storage.local.set({ floatBlocked: list });
-      await floatSync();
-      if (m.tabId != null) await browser.tabs.reload(m.tabId).catch(() => {});
-      return list;
-    });
-  }
+  if (m.type === 'site-set') return siteSet(m);
   if (m.type === 'peek') return native({ action: 'peek', page: m.page || '' });
   if (m.type === 'send') return send({ link: isWeb(m.link) ? m.link : '', page: m.page || '', kind: m.kind || 'video', clip: !!m.clip }, tabId);
   if (m.type === 'help') return browser.tabs.create({ url: browser.runtime.getURL('help.html') });
 }
 
-browser.contextMenus.onClicked.addListener((info, tab) => {
+browser.contextMenus.onClicked.addListener(async (info, tab) => {
   const id = String(info.menuItemId);
   if (!KINDS.some(([k]) => k === id)) return;
+  if (offIn((await getLists()).siteOff, siteOf((tab && tab.url) || info.pageUrl))) { badge(tab && tab.id, '!', '#e8590c', t('offHere')); return; }
   // link > endereço do vídeo (se for um arquivo de verdade, não blob:) > página clicada
   let link = info.linkUrl || (isWeb(info.srcUrl) ? info.srcUrl : '');
   if (!link && !info.mediaType) link = info.pageUrl;

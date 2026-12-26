@@ -75,10 +75,14 @@ responda em português, direto, sem jargão.
     Baixar rápido / Só o áudio / GIF / Escolher qualidade (abre o app na janela de qualidade).
   - Aba Avançado: chave "Botão em cima dos vídeos" (`content/float.js`), desligada por padrão; ao ligar pede
     `<all_urls>` e registra o script com `scripting.registerContentScripts`. Ícone redondo, arrastável (posição
-    salva por site), posição padrão em 6 lugares (escolher uma apaga as arrastadas) e lista "Sites desligados".
+    salva por site), posição padrão em 6 lugares (escolher uma apaga as arrastadas).
     No X ele manda o link do post. O Hugo preferiu esse botão ao da fileira do curtir do X (removido).
-  - "Desligar neste site" (embaixo do menu, nas duas abas; só com o botão dos vídeos ligado): põe o site na lista,
-    refaz o registro com `excludeMatches` (o script nem entra na página) e recarrega a aba. Mensagem `site-set` no background.
+  - **Duas listas de sites, separadas** (o Hugo quer as duas): `floatBlocked` = "Sites sem o botão" (só o botão some;
+    ícone e botão direito funcionam) e `siteOff` = "Sites desligados" (nada funciona: sem botão, sem baixar pelo ícone,
+    menu do botão direito some). No rodapé do menu: "Esconder o botão neste site" e "Desligar neste site" (mensagem `site-set`).
+    Nas duas o script nem entra na página (`excludeMatches`, por causa do CAPTCHA) e a aba recarrega.
+  - A atualização mantém as listas (`storage.local`). **Nunca mudar o ID da extensão nem os nomes `floatBlocked`, `siteOff`,
+    `floatCorner` e `floatPos`**, senão quem atualiza perde tudo. Remover a extensão apaga; por isso, instalar por cima.
   - Botão direito num link, vídeo ou página: Mec Encoder › vídeo, só o áudio ou GIF.
 - `link/` (crate `mec-link`, vira `bin\mec-link.exe`): host de native messaging. Escolhe o link, responde à extensão
   e chama `mec-encoder.exe --mec-link {"urls":[...],"kind":"video"}`. Não herda o canal do navegador

@@ -96,7 +96,7 @@
     "message": "Trascina l’icona per spostarla su un sito."
   },
   "blocked": {
-    "message": "Siti disattivati"
+    "message": "Siti senza il pulsante"
   },
   "blockedAdd": {
     "message": "Aggiungi"
@@ -120,6 +120,21 @@
     "message": "Attiva su questo sito"
   },
   "blockedNote": {
-    "message": "Disattivati per sempre: l'estensione non entra in questi siti. Clicca × per riattivarne uno."
+    "message": "Solo il pulsante è nascosto. Mec Encoder funziona ancora dall'icona e dal clic destro."
+  },
+  "offList": {
+    "message": "Siti disattivati"
+  },
+  "offNote": {
+    "message": "Mec Encoder non fa nulla in questi siti: niente pulsante né download dall'icona o dal clic destro."
+  },
+  "btnHide": {
+    "message": "Nascondi il pulsante su questo sito"
+  },
+  "btnShow": {
+    "message": "Mostra il pulsante su questo sito"
+  },
+  "offHere": {
+    "message": "Mec Encoder è disattivato su questo sito"
   }
 }

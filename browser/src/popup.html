@@ -56,24 +56,39 @@
       </div>
       <div class="note" data-i18n="posHint2"></div>
 
-      <!-- fechada por padrão; lembra se ficou aberta -->
-      <details id="blk" class="fold">
-        <summary><span data-i18n="blocked"></span><b id="blkCount"></b><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
-        <div class="add">
-          <input id="blkInput" type="text" spellcheck="false">
-          <button id="blkAdd" class="small" data-i18n="blockedAdd"></button>
-        </div>
-        <ul id="blkList" class="list"></ul>
-        <div class="note" data-i18n="blockedNote"></div>
-      </details>
     </div>
+
+    <!-- as duas listas ficam fechadas por padrão; cada uma lembra se ficou aberta -->
+    <details id="foldBtn" class="fold">
+      <summary><span data-i18n="blocked"></span><b></b><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="note" data-i18n="blockedNote"></div>
+      <div class="add">
+        <input type="text" spellcheck="false">
+        <button class="small" data-i18n="blockedAdd"></button>
+      </div>
+      <ul class="list"></ul>
+    </details>
+    <details id="foldOff" class="fold">
+      <summary><span data-i18n="offList"></span><b></b><svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="note" data-i18n="offNote"></div>
+      <div class="add">
+        <input type="text" spellcheck="false">
+        <button class="small" data-i18n="blockedAdd"></button>
+      </div>
+      <ul class="list"></ul>
+    </details>
   </main>
 
-  <!-- nas duas abas: liga/desliga a extensão no site aberto -->
-  <button id="siteBtn" class="site" hidden>
-    <svg viewBox="0 0 24 24"><path d="M12 3v9M6.3 7a8 8 0 1 0 11.4 0"/></svg>
-    <span></span><small></small>
-  </button>
+  <!-- nas duas abas: opções do site aberto -->
+  <footer id="siteBox" hidden>
+    <div class="label" id="siteName"></div>
+    <button id="hideBtn" class="site">
+      <svg viewBox="0 0 24 24"><path d="M4 4l16 16M10 6.2A9 9 0 0 1 21 12a13 13 0 0 1-2.2 2.9M6.5 7.6A13 13 0 0 0 3 12a9.6 9.6 0 0 0 12.4 5M10 10.2a2.8 2.8 0 0 0 3.8 3.8"/></svg><span></span>
+    </button>
+    <button id="siteBtn" class="site">
+      <svg viewBox="0 0 24 24"><path d="M12 3v9M6.3 7a8 8 0 1 0 11.4 0"/></svg><span></span>
+    </button>
+  </footer>
 
   <script src="popup.js"></script>
 </body>

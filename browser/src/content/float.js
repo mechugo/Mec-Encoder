@@ -2,7 +2,7 @@
    - Mouse sobre um vídeo: aparece um ícone redondo no canto escolhido em Avançado (padrão: em cima, à direita).
    - Arrastar o ícone muda o lugar dele; a posição fica salva para aquele site.
    - Clique: menu Baixar rápido / Só o áudio / GIF. No X vai o link do post; nos outros sites, o da página.
-   - Sites da lista "Sites desligados" (Avançado) ficam de fora.
+   - Sites das listas "Sites sem o botão" e "Sites desligados" (Avançado) ficam de fora.
    Tudo numa "shadow root" para o site não mexer no visual. */
 (() => {
   if (window.__mecFloat) return; window.__mecFloat = true;
@@ -10,9 +10,9 @@
   const t = (k) => browser.i18n.getMessage(k);
   const MIN_W = 200, MIN_H = 120, PAD = 10, SIZE = 32;
   const site = location.hostname.replace(/^www\./, '');
-  const S = { floatCorner: 'top-right', floatBlocked: [], floatPos: {} };
+  const S = { floatCorner: 'top-right', floatBlocked: [], siteOff: [], floatPos: {} };
   let topOff = window !== window.top;   // num quadro, espera saber se a página em volta está desligada
-  const blocked = () => topOff || S.floatBlocked.some((d) => site === d || site.endsWith(`.${d}`));
+  const blocked = () => topOff || [...S.floatBlocked, ...S.siteOff].some((d) => site === d || site.endsWith(`.${d}`));
   const askTop = () => { if (window !== window.top) browser.runtime.sendMessage({ type: 'float-top' }).then((r) => { topOff = !!r; if (topOff) hide(); }, () => {}); };
 
   const host = document.createElement('mec-encoder-float');
@@ -181,7 +181,7 @@
     if (area !== 'local') return;
     Object.keys(S).forEach((k) => { if (ch[k]) S[k] = ch[k].newValue !== undefined ? ch[k].newValue : S[k]; });
     if (ch.floatPos && ch.floatPos.newValue === undefined) S.floatPos = {};
-    if (ch.floatBlocked) askTop();
+    if (ch.floatBlocked || ch.siteOff) askTop();
     if (blocked()) hide(); else if (video) place();
   });
 })();

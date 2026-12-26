@@ -96,7 +96,7 @@
     "message": "Drag the icon to move it on a site."
   },
   "blocked": {
-    "message": "Turned-off sites"
+    "message": "Sites without the button"
   },
   "blockedAdd": {
     "message": "Add"
@@ -120,6 +120,21 @@
     "message": "Turn on for this site"
   },
   "blockedNote": {
-    "message": "Off for good: the extension does not run on them. Click × to turn one back on."
+    "message": "Only the button is hidden. Mec Encoder still works from the icon and the right-click menu."
+  },
+  "offList": {
+    "message": "Turned-off sites"
+  },
+  "offNote": {
+    "message": "Mec Encoder does nothing on them: no button, no downloads from the icon or the right-click menu."
+  },
+  "btnHide": {
+    "message": "Hide the button on this site"
+  },
+  "btnShow": {
+    "message": "Show the button on this site"
+  },
+  "offHere": {
+    "message": "Mec Encoder is off on this site"
   }
 }

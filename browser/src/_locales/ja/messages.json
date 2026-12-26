@@ -96,7 +96,7 @@
     "message": "アイコンをドラッグするとサイトごとに位置を変えられます。"
   },
   "blocked": {
-    "message": "オフにしたサイト"
+    "message": "ボタンを表示しないサイト"
   },
   "blockedAdd": {
     "message": "追加"
@@ -120,6 +120,21 @@
     "message": "このサイトでオンにする"
   },
   "blockedNote": {
-    "message": "ずっとオフのままです。拡張機能は動作しません。× をクリックすると再びオンになります。"
+    "message": "ボタンだけを隠します。Mec Encoder はアイコンと右クリックから引き続き使えます。"
+  },
+  "offList": {
+    "message": "オフにしたサイト"
+  },
+  "offNote": {
+    "message": "Mec Encoder は一切動作しません。ボタンも、アイコンや右クリックからのダウンロードもありません。"
+  },
+  "btnHide": {
+    "message": "このサイトでボタンを隠す"
+  },
+  "btnShow": {
+    "message": "このサイトでボタンを表示"
+  },
+  "offHere": {
+    "message": "このサイトでは Mec Encoder はオフです"
   }
 }

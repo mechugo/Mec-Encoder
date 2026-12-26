@@ -96,7 +96,7 @@
     "message": "Arraste o ícone para mudar o lugar dele num site."
   },
   "blocked": {
-    "message": "Sites desligados"
+    "message": "Sites sem o botão"
   },
   "blockedAdd": {
     "message": "Adicionar"
@@ -120,6 +120,21 @@
     "message": "Ligar neste site"
   },
   "blockedNote": {
-    "message": "Desligados para sempre: a extensão não entra neles. Clique no × para ligar de novo."
+    "message": "Só o botão não aparece. O Mec Encoder continua funcionando pelo ícone e pelo botão direito."
+  },
+  "offList": {
+    "message": "Sites desligados"
+  },
+  "offNote": {
+    "message": "O Mec Encoder não funciona neles: sem botão, sem baixar pelo ícone nem pelo botão direito."
+  },
+  "btnHide": {
+    "message": "Esconder o botão neste site"
+  },
+  "btnShow": {
+    "message": "Mostrar o botão neste site"
+  },
+  "offHere": {
+    "message": "Mec Encoder desligado neste site"
   }
 }

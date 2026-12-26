@@ -1,7 +1,8 @@
 if (typeof globalThis.browser === 'undefined') globalThis.browser = chrome;   // Chrome e Edge
 /* Menu do ícone.
    Aba Baixar: mostra o link que vai ser baixado (o copiado ou a página) e as opções.
-   Aba Avançado: botão em cima dos vídeos (liga/desliga, posição padrão, posições salvas, sites sem o botão). */
+   Aba Avançado: botão em cima dos vídeos (liga/desliga, posição padrão) e as duas listas de sites.
+   Embaixo, nas duas abas: esconder o botão no site aberto ou desligar o Mec Encoder nele. */
 const t = (k) => browser.i18n.getMessage(k);
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -24,6 +25,7 @@ $$('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.da
 
 // ---------- aba Baixar ----------
 function current() {
+  if (isOff('siteOff')) return null;
   if (peek.from === 'clipboard' && useClip) return { label: t('popupCopied'), urls: peek.urls, clip: true };
   if (peek.page) return { label: t('popupPage'), urls: [peek.page], link: peek.page };
   if (peek.from === 'link' || peek.from === 'page') return { label: t('popupPage'), urls: peek.urls, link: peek.urls[0] };
@@ -34,10 +36,11 @@ function render() {
   const c = current();
   $('#src').classList.toggle('none', !c);
   $('#tab-main').classList.toggle('off', !c);
+  $('#tab-main').classList.toggle('site-off', isOff('siteOff'));
   $('#srcLabel').textContent = c ? c.label : '';
-  $('#srcUrl').textContent = c ? (c.urls.length > 1 ? `${c.urls.length} links` : short(c.urls[0])) : t('noLink');
+  $('#srcUrl').textContent = c ? (c.urls.length > 1 ? `${c.urls.length} links` : short(c.urls[0])) : t(isOff('siteOff') ? 'offHere' : 'noLink');
   $('#srcUrl').title = c ? c.urls.join('\n') : '';
-  $('#swap').hidden = !(peek.from === 'clipboard' && !!peek.page);
+  $('#swap').hidden = !c || !(peek.from === 'clipboard' && !!peek.page);
   $('#swap').textContent = useClip ? t('usePage') : t('useClip');
 }
 
@@ -59,24 +62,47 @@ $$('[data-kind]').forEach((b) => b.addEventListener('click', () => go(b.dataset.
 $('#swap').addEventListener('click', () => { useClip = !useClip; render(); });
 
 // ---------- aba Avançado ----------
-const O = { floatCorner: 'top-right', floatBlocked: [], floatPos: {} };
+const O = { floatCorner: 'top-right', floatBlocked: [], siteOff: [], floatPos: {} };
 const save = (o) => { Object.assign(O, o); return browser.storage.local.set(o); };
 
 function renderAdv(on) {
   if (on !== undefined) $('#float').checked = !!on;
   $('#floatOpts').classList.toggle('off', !$('#float').checked);
   $$('.corners button').forEach((b) => b.classList.toggle('on', b.dataset.corner === O.floatCorner));
+  renderList('#foldBtn', 'floatBlocked');
+  renderList('#foldOff', 'siteOff');
   renderSite();
-  $('#blkCount').textContent = O.floatBlocked.length || '';
-  const ul = $('#blkList'); ul.textContent = '';
-  if (!O.floatBlocked.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = t('blockedEmpty'); ul.append(li); }
-  O.floatBlocked.forEach((d) => {
+}
+
+// ---------- as duas listas ----------
+const here = () => (tab ? siteOf(tab.url) : '');
+const isOff = (list) => { const h = here(); return !!h && O[list].some((d) => h === d || h.endsWith(`.${d}`)); };
+async function setSite(list, site, off, exact) {
+  if (!site) return;
+  const r = await browser.runtime.sendMessage({ type: 'site-set', list, site, off, exact: !!exact, here: here(), tabId: tab && tab.id });
+  if (r) Object.assign(O, { floatBlocked: r.floatBlocked, siteOff: r.siteOff });
+  renderAdv();
+  if (list === 'siteOff') look();
+}
+function renderList(sel, list) {
+  const box = $(sel); const ul = box.querySelector('ul');
+  box.querySelector('summary b').textContent = O[list].length || '';
+  ul.textContent = '';
+  if (!O[list].length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = t('blockedEmpty'); ul.append(li); }
+  O[list].forEach((d) => {
     const li = document.createElement('li'); const s = document.createElement('span'); s.textContent = d;
     const x = document.createElement('button'); x.textContent = '×'; x.title = t('blockedRemove');
-    x.addEventListener('click', () => save({ floatBlocked: O.floatBlocked.filter((y) => y !== d) }).then(() => renderAdv()));
+    x.addEventListener('click', () => setSite(list, d, false, true));
     li.append(s, x); ul.append(li);
   });
 }
+[['#foldBtn', 'floatBlocked', 'blkOpen'], ['#foldOff', 'siteOff', 'offOpen']].forEach(([sel, list, key]) => {
+  const box = $(sel); const input = box.querySelector('input'); const add = box.querySelector('.small');
+  input.placeholder = t('blockedPh');
+  add.addEventListener('click', () => { setSite(list, cleanSite(input.value), true); input.value = ''; });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add.click(); });
+  box.addEventListener('toggle', () => browser.storage.local.set({ [key]: box.open }));
+});
 
 // "https://www.exemplo.com/abc" → "exemplo.com"
 function cleanSite(v) {
@@ -84,11 +110,6 @@ function cleanSite(v) {
   if (!/^[a-z]+:\/\//.test(v)) v = `https://${v}`;
   try { return new URL(v).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
-function addBlocked(d) {
-  if (!d || O.floatBlocked.includes(d)) return;
-  save({ floatBlocked: [...O.floatBlocked, d].sort() }).then(() => renderAdv());
-}
-
 const fl = $('#float');
 fl.addEventListener('change', async () => {
   let want = fl.checked;
@@ -100,39 +121,25 @@ fl.addEventListener('change', async () => {
 });
 // posição padrão nova vale para todos os sites (substitui o que foi arrastado em cada um)
 $$('.corners button').forEach((b) => b.addEventListener('click', () => save({ floatCorner: b.dataset.corner, floatPos: {} }).then(() => renderAdv())));
-$('#blkAdd').addEventListener('click', () => { addBlocked(cleanSite($('#blkInput').value)); $('#blkInput').value = ''; });
-$('#blkInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#blkAdd').click(); });
-$('#blkInput').placeholder = t('blockedPh');
-$('#blk').addEventListener('toggle', () => browser.storage.local.set({ blkOpen: $('#blk').open }));
 
-// ---------- "Desligar neste site" (embaixo, nas duas abas) ----------
-// Só aparece com o botão em cima dos vídeos ligado: sem ele a extensão não entra em página nenhuma.
-const siteIsOff = (h) => O.floatBlocked.some((d) => h === d || h.endsWith(`.${d}`));
+// ---------- opções do site aberto (embaixo, nas duas abas) ----------
 function renderSite() {
-  const here = tab ? siteOf(tab.url) : ''; const b = $('#siteBtn');
-  b.hidden = !here || !$('#float').checked;
-  if (b.hidden) return;
-  const off = siteIsOff(here);
-  b.classList.toggle('is-off', off);
-  b.querySelector('span').textContent = t(off ? 'siteOn' : 'siteOff');
-  b.querySelector('small').textContent = here; b.title = here;
+  const h = here(); const off = isOff('siteOff'); const noBtn = isOff('floatBlocked');
+  $('#siteBox').hidden = !h;
+  $('#siteName').textContent = h; $('#siteName').title = h;
+  // esconder o botão só faz sentido com ele ligado e o Mec Encoder funcionando no site
+  $('#hideBtn').hidden = off || !$('#float').checked;
+  $('#hideBtn').classList.toggle('is-off', noBtn);
+  $('#hideBtn span').textContent = t(noBtn ? 'btnShow' : 'btnHide');
+  $('#siteBtn').classList.toggle('is-off', off);
+  $('#siteBtn span').textContent = t(off ? 'siteOn' : 'siteOff');
 }
-$('#siteBtn').addEventListener('click', async () => {
-  const here = siteOf(tab.url);
-  const list = await browser.runtime.sendMessage({ type: 'site-set', site: here, off: !siteIsOff(here), tabId: tab.id });
-  if (list) O.floatBlocked = list;
-  renderAdv();
-});
+$('#hideBtn').addEventListener('click', () => setSite('floatBlocked', here(), !isOff('floatBlocked')));
+$('#siteBtn').addEventListener('click', () => setSite('siteOff', here(), !isOff('siteOff')));
 
-// ---------- início ----------
-(async () => {
-  [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  const st = await browser.storage.local.get(Object.assign({ popupTab: 'main', blkOpen: false }, O));
-  Object.assign(O, { floatCorner: st.floatCorner, floatBlocked: st.floatBlocked, floatPos: st.floatPos });
-  $('#blk').open = !!st.blkOpen;
-  showTab(st.popupTab);
-  renderAdv(await browser.runtime.sendMessage({ type: 'float-get' }));
-
+// qual link seria baixado; num site desligado nem pergunta ao app
+async function look() {
+  if (isOff('siteOff')) { $('#msg').hidden = true; render(); return; }
   const r = await browser.runtime.sendMessage({ type: 'peek', page: tab ? tab.url : '' });
   if (r && r.error === 'host-missing') {
     $('#tab-main').classList.add('off'); $('#src').classList.add('none');
@@ -144,5 +151,17 @@ $('#siteBtn').addEventListener('click', async () => {
   }
   peek = { urls: (r && r.urls) || [], from: (r && r.from) || '', page: (r && r.page) || '' };
   render();
-  if (st.popupTab === 'main') $('#bQuick').focus();
+  if (!$('#tab-main').hidden) $('#bQuick').focus();
+}
+
+// ---------- início ----------
+(async () => {
+  [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+  const st = await browser.storage.local.get(Object.assign({ popupTab: 'main', blkOpen: false, offOpen: false }, O));
+  Object.assign(O, { floatCorner: st.floatCorner, floatBlocked: st.floatBlocked, siteOff: st.siteOff, floatPos: st.floatPos });
+  $('#foldBtn').open = !!st.blkOpen; $('#foldOff').open = !!st.offOpen;
+  showTab(st.popupTab);
+  renderAdv(await browser.runtime.sendMessage({ type: 'float-get' }));
+
+  look();
 })();

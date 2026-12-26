@@ -96,7 +96,7 @@
     "message": "Faites glisser l’icône pour la déplacer sur un site."
   },
   "blocked": {
-    "message": "Sites désactivés"
+    "message": "Sites sans le bouton"
   },
   "blockedAdd": {
     "message": "Ajouter"
@@ -120,6 +120,21 @@
     "message": "Activer sur ce site"
   },
   "blockedNote": {
-    "message": "Désactivés pour toujours : l'extension n'y intervient pas. Cliquez sur × pour en réactiver un."
+    "message": "Seul le bouton est masqué. Mec Encoder fonctionne toujours depuis l'icône et le clic droit."
+  },
+  "offList": {
+    "message": "Sites désactivés"
+  },
+  "offNote": {
+    "message": "Mec Encoder n'y fait rien : ni bouton, ni téléchargement depuis l'icône ou le clic droit."
+  },
+  "btnHide": {
+    "message": "Masquer le bouton sur ce site"
+  },
+  "btnShow": {
+    "message": "Afficher le bouton sur ce site"
+  },
+  "offHere": {
+    "message": "Mec Encoder est désactivé sur ce site"
   }
 }

@@ -25,6 +25,8 @@ header img { width: 22px; height: 22px; border-radius: 6px; }
 #tab-main.off .btn { opacity: .45; pointer-events: none; }
 .swap { all: unset; display: block; width: 100%; box-sizing: border-box; cursor: pointer; font-size: 11px; color: #7d8088;
         border-top: .5px solid #2a2c31; margin-top: 4px; padding-top: 8px; }
+.swap[hidden] { display: none; }
+#tab-main.site-off .btn { display: none; }
 .swap:hover { color: #c9cbd1; }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer;
           border-top: .5px solid #2a2c31; margin-top: 8px; padding-top: 9px; }
@@ -42,14 +44,15 @@ header img { width: 22px; height: 22px; border-radius: 6px; }
 .msg a { color: inherit; }
 
 /* liga/desliga no site aberto */
-.site { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 8px; padding: 8px 10px;
+#siteBox { margin-top: 10px; border-top: .5px solid #2a2c31; }
+#siteBox[hidden] { display: none; }
+#siteName { margin: 8px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.site { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 6px; padding: 8px 10px;
         border: 1px solid #2a2c31; border-radius: 8px; cursor: pointer; font-size: 12px; color: #c9cbd1; transition: background .15s; }
 .site[hidden] { display: none; }
 .site:hover { background: #2a2d33; }
 .site:focus-visible { outline: 2px solid #4c8dff; outline-offset: 1px; }
 .site svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
-.site span { flex: none; }
-.site small { margin-left: auto; min-width: 0; font-size: 11px; color: #7d8088; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .site.is-off { border-color: #5c3a1c; background: #2b2016; color: #f0a060; }
 
 /* abas */
@@ -85,7 +88,7 @@ header .tabs { margin-left: auto; display: flex; gap: 2px; background: #1f2125; 
 .fold summary b:empty { display: none; }
 .fold summary svg { width: 14px; height: 14px; margin-left: auto; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 .fold[open] summary svg { transform: rotate(180deg); }
-.fold[open] summary { margin-bottom: 4px; }
+.fold .note { margin: 0 0 6px; }
 .add { display: flex; gap: 6px; }
 .add input { flex: 1; min-width: 0; background: #1f2125; border: 1px solid #2a2c31; color: #e9e9ea; border-radius: 7px; padding: 6px 8px; font: 12px ui-monospace, Consolas, monospace; }
 .add input:focus { outline: none; border-color: #1f6feb; }
