@@ -96,7 +96,7 @@
     "message": "Zieh das Symbol, um es auf einer Website zu verschieben."
   },
   "blocked": {
-    "message": "Websites ohne Button"
+    "message": "Ausgeschaltete Websites"
   },
   "blockedAdd": {
     "message": "Hinzufügen"
@@ -118,5 +118,8 @@
   },
   "siteOn": {
     "message": "Auf dieser Website einschalten"
+  },
+  "blockedNote": {
+    "message": "Dauerhaft aus: Die Erweiterung läuft dort nicht. Mit × wieder einschalten."
   }
 }

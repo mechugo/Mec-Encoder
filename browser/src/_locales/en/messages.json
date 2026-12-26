@@ -96,7 +96,7 @@
     "message": "Drag the icon to move it on a site."
   },
   "blocked": {
-    "message": "Sites without the button"
+    "message": "Turned-off sites"
   },
   "blockedAdd": {
     "message": "Add"
@@ -118,5 +118,8 @@
   },
   "siteOn": {
     "message": "Turn on for this site"
+  },
+  "blockedNote": {
+    "message": "Off for good: the extension does not run on them. Click × to turn one back on."
   }
 }

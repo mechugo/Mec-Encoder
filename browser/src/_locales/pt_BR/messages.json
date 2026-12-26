@@ -96,7 +96,7 @@
     "message": "Arraste o ícone para mudar o lugar dele num site."
   },
   "blocked": {
-    "message": "Sites sem o botão"
+    "message": "Sites desligados"
   },
   "blockedAdd": {
     "message": "Adicionar"
@@ -118,5 +118,8 @@
   },
   "siteOn": {
     "message": "Ligar neste site"
+  },
+  "blockedNote": {
+    "message": "Desligados para sempre: a extensão não entra neles. Clique no × para ligar de novo."
   }
 }

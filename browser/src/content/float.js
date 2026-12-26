@@ -2,7 +2,7 @@
    - Mouse sobre um vídeo: aparece um ícone redondo no canto escolhido em Avançado (padrão: em cima, à direita).
    - Arrastar o ícone muda o lugar dele; a posição fica salva para aquele site.
    - Clique: menu Baixar rápido / Só o áudio / GIF. No X vai o link do post; nos outros sites, o da página.
-   - Sites da lista "Sites sem o botão" (Avançado) ficam de fora.
+   - Sites da lista "Sites desligados" (Avançado) ficam de fora.
    Tudo numa "shadow root" para o site não mexer no visual. */
 (() => {
   if (window.__mecFloat) return; window.__mecFloat = true;

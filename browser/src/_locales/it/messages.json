@@ -96,7 +96,7 @@
     "message": "Trascina l’icona per spostarla su un sito."
   },
   "blocked": {
-    "message": "Siti senza il pulsante"
+    "message": "Siti disattivati"
   },
   "blockedAdd": {
     "message": "Aggiungi"
@@ -118,5 +118,8 @@
   },
   "siteOn": {
     "message": "Attiva su questo sito"
+  },
+  "blockedNote": {
+    "message": "Disattivati per sempre: l'estensione non entra in questi siti. Clicca × per riattivarne uno."
   }
 }

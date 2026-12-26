@@ -75,7 +75,7 @@ responda em português, direto, sem jargão.
     Baixar rápido / Só o áudio / GIF / Escolher qualidade (abre o app na janela de qualidade).
   - Aba Avançado: chave "Botão em cima dos vídeos" (`content/float.js`), desligada por padrão; ao ligar pede
     `<all_urls>` e registra o script com `scripting.registerContentScripts`. Ícone redondo, arrastável (posição
-    salva por site), posição padrão em 6 lugares (escolher uma apaga as arrastadas) e lista "Sites sem o botão".
+    salva por site), posição padrão em 6 lugares (escolher uma apaga as arrastadas) e lista "Sites desligados".
     No X ele manda o link do post. O Hugo preferiu esse botão ao da fileira do curtir do X (removido).
   - "Desligar neste site" (embaixo do menu, nas duas abas; só com o botão dos vídeos ligado): põe o site na lista,
     refaz o registro com `excludeMatches` (o script nem entra na página) e recarrega a aba. Mensagem `site-set` no background.

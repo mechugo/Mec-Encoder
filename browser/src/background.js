@@ -39,7 +39,7 @@ async function send(msg, tabId) {
 
 /* Botão em cima de qualquer vídeo (chave na aba Avançado do menu do ícone, desligado por padrão).
    Ligado = permissão "todos os sites" + script registrado (vale no X também, com o link do post).
-   Sites da lista "Sites sem o botão" são conferidos pelo próprio script. */
+   Sites da lista "Sites desligados" são conferidos pelo próprio script. */
 const FLOAT = {
   id: 'mec-float-3', all: { origins: ['<all_urls>'] },   // mudou o registro (matches, exclude…)? Suba o número
   // quadros de CAPTCHA: o script nem entra (senão a verificação pode falhar)

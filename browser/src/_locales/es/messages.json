@@ -96,7 +96,7 @@
     "message": "Arrastra el icono para moverlo en un sitio."
   },
   "blocked": {
-    "message": "Sitios sin el botón"
+    "message": "Sitios desactivados"
   },
   "blockedAdd": {
     "message": "Añadir"
@@ -118,5 +118,8 @@
   },
   "siteOn": {
     "message": "Activar en este sitio"
+  },
+  "blockedNote": {
+    "message": "Desactivados para siempre: la extensión no entra en ellos. Haz clic en × para volver a activar uno."
   }
 }

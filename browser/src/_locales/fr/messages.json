@@ -96,7 +96,7 @@
     "message": "Faites glisser l’icône pour la déplacer sur un site."
   },
   "blocked": {
-    "message": "Sites sans le bouton"
+    "message": "Sites désactivés"
   },
   "blockedAdd": {
     "message": "Ajouter"
@@ -118,5 +118,8 @@
   },
   "siteOn": {
     "message": "Activer sur ce site"
+  },
+  "blockedNote": {
+    "message": "Désactivés pour toujours : l'extension n'y intervient pas. Cliquez sur × pour en réactiver un."
   }
 }
