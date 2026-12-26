@@ -1,5 +1,35 @@
 # Changelog · Novidades
 
+## 0.3.17
+
+> **New address / Endereço novo:** the project moved to `github.com/mechugo/Mec-Encoder`. Older versions look for updates at the previous address, so **install this version by hand once**. Your queue, presets and settings are kept, and from here on the app warns you about updates as usual.
+>
+> O projeto mudou para `github.com/mechugo/Mec-Encoder`. As versões antigas procuram atualização no endereço anterior, então **instale esta versão à mão, uma vez**. A fila, as predefinições e as configurações continuam, e daqui em diante o app avisa das atualizações normalmente.
+
+**English**
+- **Faster player.** Clicking on the timeline and pressing play show the image sooner, mainly in 4K, and the player no longer gets slower after you go through many videos.
+- **Sound in MKV, WebM, TS and AVI.** Playing from the middle of these videos could have no sound or the wrong sound. Fixed.
+- **HDR videos play again**, and clicking on the timeline no longer flashes black.
+- **New waveform:** blue, with more detail, faster to draw and saved for the next time.
+- **Faster separate cuts.** With an NVIDIA card, up to 3 cuts are exported at the same time.
+- **Cancel in the Cutter really stops**, and the list of cuts scrolls when there are many of them.
+- **Faster downloads.** A video being prepared for the web no longer holds the queue, they are prepared one at a time, and this step is faster with an NVIDIA card.
+- **Downloads survive a shutdown.** Pending downloads come back when you reopen the app, and a video that had already finished downloading is reused.
+- **Copy link** also for downloads that are queued, running or failed.
+- **Browser extension:** a new version comes separately, with a fix for sites with CAPTCHA, a list of sites where it stays off and a language choice.
+
+**Português**
+- **Player mais rápido.** Clicar na timeline e dar play mostram a imagem mais cedo, principalmente em 4K, e o player não fica mais lento depois de passar por muitos vídeos.
+- **Som em MKV, WebM, TS e AVI.** Dar play no meio desses vídeos podia ficar sem som ou com o som errado. Corrigido.
+- **Vídeos HDR voltaram a tocar**, e clicar na timeline não pisca mais preto.
+- **Waveform novo:** azul, com mais detalhe, mais rápido de desenhar e guardado para a próxima vez.
+- **Cortes separados mais rápidos.** Com placa NVIDIA, até 3 cortes são exportados ao mesmo tempo.
+- **Cancelar no Cortador para de verdade**, e a lista de cortes rola quando há muitos.
+- **Downloads mais rápidos.** Um vídeo sendo preparado para a web não segura mais a fila, eles são preparados um por vez, e essa etapa ficou mais rápida com placa NVIDIA.
+- **Os downloads sobrevivem ao desligamento.** Os pendentes voltam quando você reabre o app, e um vídeo que já tinha terminado de baixar é aproveitado.
+- **Copiar link** também dos downloads na fila, baixando ou com erro.
+- **Extensão do navegador:** uma versão nova vem à parte, com correção para sites com CAPTCHA, lista de sites em que ela fica desligada e escolha de idioma.
+
 ## 0.3.16
 
 **English**

@@ -1,6 +1,61 @@
 // Gerado por docs/release-notes/make_news.py — não edite à mão.
 window.MEC_NEWS = [
  {
+  "version": "0.3.17",
+  "en": [
+   "**Faster player.** Clicking on the timeline and pressing play show the image sooner, mainly in 4K, and the player no longer gets slower after you go through many videos.",
+   "**Sound in MKV, WebM, TS and AVI.** Playing from the middle of these videos could have no sound or the wrong sound. Fixed.",
+   "**HDR videos play again**, and clicking on the timeline no longer flashes black.",
+   "**New waveform:** blue, with more detail, faster to draw and saved for the next time.",
+   "**Faster separate cuts.** With an NVIDIA card, up to 3 cuts are exported at the same time.",
+   "**Cancel in the Cutter really stops**, and the list of cuts scrolls when there are many of them.",
+   "**Faster downloads.** A video being prepared for the web no longer holds the queue, they are prepared one at a time, and this step is faster with an NVIDIA card.",
+   "**Downloads survive a shutdown.** Pending downloads come back when you reopen the app, and a video that had already finished downloading is reused.",
+   "**Copy link** also for downloads that are queued, running or failed.",
+   "**Browser extension:** a new version comes separately, with a fix for sites with CAPTCHA, a list of sites where it stays off and a language choice."
+  ],
+  "pt": [
+   "**Player mais rápido.** Clicar na timeline e dar play mostram a imagem mais cedo, principalmente em 4K, e o player não fica mais lento depois de passar por muitos vídeos.",
+   "**Som em MKV, WebM, TS e AVI.** Dar play no meio desses vídeos podia ficar sem som ou com o som errado. Corrigido.",
+   "**Vídeos HDR voltaram a tocar**, e clicar na timeline não pisca mais preto.",
+   "**Waveform novo:** azul, com mais detalhe, mais rápido de desenhar e guardado para a próxima vez.",
+   "**Cortes separados mais rápidos.** Com placa NVIDIA, até 3 cortes são exportados ao mesmo tempo.",
+   "**Cancelar no Cortador para de verdade**, e a lista de cortes rola quando há muitos.",
+   "**Downloads mais rápidos.** Um vídeo sendo preparado para a web não segura mais a fila, eles são preparados um por vez, e essa etapa ficou mais rápida com placa NVIDIA.",
+   "**Os downloads sobrevivem ao desligamento.** Os pendentes voltam quando você reabre o app, e um vídeo que já tinha terminado de baixar é aproveitado.",
+   "**Copiar link** também dos downloads na fila, baixando ou com erro.",
+   "**Extensão do navegador:** uma versão nova vem à parte, com correção para sites com CAPTCHA, lista de sites em que ela fica desligada e escolha de idioma."
+  ],
+  "hl": {
+   "en": {
+    "title": "Everything is faster",
+    "text": "Clicking on the timeline, exporting separate cuts and preparing downloads for the web take much less time, and MKV videos play with sound.",
+    "action": ""
+   },
+   "pt": {
+    "title": "Tudo mais rápido",
+    "text": "Clicar na timeline, exportar cortes separados e preparar os downloads para a web levam bem menos tempo, e os vídeos MKV tocam com som.",
+    "action": ""
+   }
+  },
+  "app": {
+   "en": [
+    "Downloads that were pending come back when you reopen the app, even after a power cut.",
+    "New blue waveform, with more detail.",
+    "HDR videos play again, and clicking on the timeline no longer flashes black.",
+    "You can copy the link of a download that is queued, running or failed.",
+    "Fixed: Cancel in the Cutter now really stops, and the list scrolls when there are many cuts."
+   ],
+   "pt": [
+    "Os downloads pendentes voltam quando você reabre o app, mesmo depois de faltar luz.",
+    "Waveform novo, azul e com mais detalhe.",
+    "Vídeos HDR voltaram a tocar, e clicar na timeline não pisca mais preto.",
+    "Dá para copiar o link de um download na fila, baixando ou com erro.",
+    "Corrigido: Cancelar no Cortador agora para de verdade, e a lista rola quando há muitos cortes."
+   ]
+  }
+ },
+ {
   "version": "0.3.16",
   "en": [
    "**TikTok downloads work again with your account.** Videos that need login (for example, age-restricted ones) failed with \"HTTP Error 403: Forbidden\" even after logging in. The cause was a single anti-bot cookie from TikTok that only works in the login window's browser; sent by the downloader, TikTok blocked everything. The app now sends your TikTok session without that cookie, and these videos download normally. The login you already saved keeps working."
@@ -183,15 +238,6 @@ window.MEC_NEWS = [
    "**Renomear com um clique**, igual em Concluídos: passe o mouse no nome e clique. Se o vídeo estiver marcado junto com outros, todos os marcados são renomeados de uma vez.",
    "A barra dos selecionados ficou só com \"Selecionar todos\" e \"Copiar links\".",
    "O botão `{ }` com o campo Modelo vazio agora coloca só a etiqueta clicada."
-  ]
- },
- {
-  "version": "0.3.9",
-  "en": [
-   "**Name model per group** in the Link list: each group has its own \"Model\" field (for example `{title}_{date}` for Memes and `{user}_{title}_{id}` for Motion). Empty uses the model from Options. The `{ }` button lists the tags, including `{group}`, and the X goes back to the model from Options."
-  ],
-  "pt": [
-   "**Modelo do nome por grupo** na Lista de links: cada grupo tem o próprio campo \"Modelo\" (por exemplo `{titulo}_{data}` para Memes e `{usuario}_{titulo}_{id}` para Motion). Vazio, usa o modelo das Opções. O botão `{ }` mostra as etiquetas, inclusive `{grupo}`, e o X volta para o modelo das Opções."
   ]
  }
 ];
