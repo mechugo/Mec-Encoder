@@ -1,7 +1,17 @@
 {
   "addons": {
     "mec-encoder@hugomec": {
-      "updates": []
+      "updates": [
+        {
+          "version": "1.4.5",
+          "update_link": "https://github.com/mechugo/Mec-Encoder/releases/download/v0.3.17/MecEncoder-Firefox-1.4.5.xpi",
+          "applications": {
+            "gecko": {
+              "strict_min_version": "140.0"
+            }
+          }
+        }
+      ]
     }
   }
 }
