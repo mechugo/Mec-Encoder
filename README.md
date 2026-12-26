@@ -2,7 +2,7 @@
 
 **English** · [Português](README.pt-BR.md)
 
-![Mec Encoder: convert, cut and download video](docs/screenshots/hero.png)
+![Mec Encoder: convert, cut and download video, with the Cutter open](docs/screenshots/hero.png)
 
 A fast video tool for Windows, made for short-form video editors: **convert, cut and download** in one app.
 Built with **Rust** (Tauri 2) and **FFmpeg**, encoding with **NVIDIA NVENC**.
@@ -39,9 +39,13 @@ Built with **Rust** (Tauri 2) and **FFmpeg**, encoding with **NVIDIA NVENC**.
 - Choose quality, subtitles, thumbnail, a section, several links or a playlist; sign in to Instagram, X and others for private posts.
 - Send a downloaded video straight to the Cutter.
 
-English, Portuguese and 8 more languages; Studio, dark, light and OLED themes.
+**Browser extension**
+- Send the video you are watching to Mec Encoder from the toolbar icon, the right-click menu or an optional button on top of videos.
+- Hide the button or turn the extension off on the sites you choose.
 
-> Test builds. See the [roadmap](ROADMAP.md) and the [changelog](CHANGELOG.md).
+English by default, plus 9 more languages; Studio, dark, light and OLED themes.
+
+See the [changelog](CHANGELOG.md) and the [roadmap](ROADMAP.md).
 
 ## Download
 
@@ -56,7 +60,7 @@ When a new version is out, an **Update** button appears at the top of the app. P
 ## Try the interface
 
 Open `app/ui/index.html` in a browser. Without the app it runs in demo mode with sample videos.
-Add `?lang=pt` to the address for Portuguese.
+Add `?lang=pt` (or `es`, `fr`, `de`, `it`, `ja`, `ko`, `ru`, `zh`) to the address to see another language.
 
 ## Credits
 

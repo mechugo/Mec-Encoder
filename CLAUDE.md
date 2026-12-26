@@ -17,7 +17,8 @@ responda em português, direto, sem jargão.
 ## Branches e publicação
 
 - Repositório: `mechugo/Mec-Encoder` (conta nova desde 26/12/2026; a `hugomec7` foi suspensa e ficou como remoto `antigo`).
-  Privado e com o Actions desligado até o Hugo pedir para publicar. Sem ficar público, o aviso de atualização não funciona.
+  Público. **Tudo no GitHub em inglês** (descrição, README, notas, CHANGELOG, telas): o app é universal. Telas sem nome de cliente.
+  Push no main com mudança fora do README/`docs/screenshots` refaz a release: se for só texto, use `[skip ci]` no commit.
 - Trabalhe na branch `player`. O `main` só recebe por fast-forward: `git push origin player:main`.
   Antes, confira com `git merge-base --is-ancestor origin/main HEAD`.
 - **Só publique (push para o main) quando o Hugo pedir** ("publicar", "publica").
@@ -28,9 +29,9 @@ responda em português, direto, sem jargão.
 - Build de teste sem publicar: `gh workflow run build.yml --ref player`. O artefato se chama "MecEncoder-windows-x64"
   (MSI + portátil). Mande ao Hugo o link da execução no GitHub Actions.
 - Para lançar a versão X.Y.Z:
-  1. Escreva `docs/release-notes/X.Y.Z.md` com **English** e **Português** (veja as anteriores).
+  1. Escreva `docs/release-notes/X.Y.Z.md` **só em inglês** (veja a 0.3.17). O português fica só no bloco `<!-- app ... -->`, que o app mostra.
   2. Suba a versão (sem "-teste") em `app/Cargo.toml`, `cli/Cargo.toml`, `link/Cargo.toml` e `app/tauri.conf.json`.
-  3. Coloque as notas no topo do `CHANGELOG.md`, depois de `# Changelog · Novidades`, com o título `## X.Y.Z`.
+  3. Coloque as notas no topo do `CHANGELOG.md`, depois de `# Changelog`, com o título `## X.Y.Z`.
   4. Rode `python docs/release-notes/make_news.py` (gera `app/ui/news.js`).
   5. Faça o commit, dê push no `player` e depois `git push origin player:main`. O CI cria o release `vX.Y.Z`
      com MSI, portátil e `latest.json` (o app usa esse arquivo para avisar de atualização).
