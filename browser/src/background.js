@@ -52,26 +52,39 @@ async function floatState() {
   const { float = false } = await browser.storage.local.get('float');
   return float && await browser.permissions.contains(FLOAT.all);
 }
-async function floatSync() {
+/* Sites desligados (botão "Desligar neste site" ou a lista em Avançado): o script nem entra na página. */
+const offIn = (list, host) => (list || []).some((d) => host === d || host.endsWith(`.${d}`));
+const siteOf = (u) => { try { return isWeb(u) ? new URL(u).hostname.replace(/^www\./, '') : ''; } catch { return ''; } };
+function siteMatch(d) {
+  if (!/^[a-z0-9_.-]+$/i.test(d)) return null;                     // endereço que o navegador recusaria (IPv6…)
+  return /^[\d.]+$/.test(d) ? `*://${d}/*` : `*://*.${d}/*`;       // "*.site" vale para o site e os subdomínios
+}
+// um de cada vez: duas mudanças seguidas não registram o script em dobro
+let syncing = Promise.resolve();
+const floatSync = () => (syncing = syncing.then(syncNow, syncNow));
+async function syncNow() {
   const on = await floatState();
+  const { floatBlocked = [] } = await browser.storage.local.get('floatBlocked');
+  const exclude = [...FLOAT.exclude, ...floatBlocked.map(siteMatch).filter(Boolean)];
   const regs = await browser.scripting.getRegisteredContentScripts();
   // versões antigas do registro saem
   const old = regs.filter((r) => r.id.startsWith('mec-float') && r.id !== FLOAT.id).map((r) => r.id);
   if (old.length) await browser.scripting.unregisterContentScripts({ ids: old });
-  const reg = regs.some((r) => r.id === FLOAT.id);
-  if (on && !reg) {
+  const cur = regs.find((r) => r.id === FLOAT.id);
+  const same = cur && [...(cur.excludeMatches || [])].sort().join() === [...exclude].sort().join();
+  if (cur && (!on || !same)) await browser.scripting.unregisterContentScripts({ ids: [FLOAT.id] });
+  if (on && !same) {
     await browser.scripting.registerContentScripts([{
-      id: FLOAT.id, matches: ['<all_urls>'], excludeMatches: FLOAT.exclude,
+      id: FLOAT.id, matches: ['<all_urls>'], excludeMatches: exclude,
       js: ['content/float.js'], allFrames: true, runAt: 'document_idle', persistAcrossSessions: true,
     }]);
-  } else if (!on && reg) {
-    await browser.scripting.unregisterContentScripts({ ids: [FLOAT.id] });
   }
   return on;
 }
 browser.runtime.onStartup.addListener(floatSync);
 browser.runtime.onInstalled.addListener(floatSync);
 browser.permissions.onRemoved.addListener(floatSync);
+browser.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.floatBlocked) floatSync(); });
 // o menu do ícone fecha quando o Firefox mostra o pedido de permissão: quem liga a chave é este aviso
 browser.permissions.onAdded.addListener(async (p) => {
   if ((p.origins || []).includes('<all_urls>')) { await browser.storage.local.set({ float: true }); floatSync(); }
@@ -93,6 +106,20 @@ function onMsg(m, sender) {
       const on = await floatSync();
       if (!m.on) await browser.permissions.remove(FLOAT.all).catch(() => {});
       return on;
+    });
+  }
+  // quadro dentro de uma página (ex.: login de outro site): vale o que foi escolhido para a página
+  if (m.type === 'float-top') {
+    return browser.storage.local.get('floatBlocked').then((v) => offIn(v.floatBlocked, siteOf(sender.tab && sender.tab.url)));
+  }
+  // "Desligar neste site" / "Ligar neste site": muda a lista, refaz o registro e só então recarrega a página
+  if (m.type === 'site-set') {
+    return browser.storage.local.get('floatBlocked').then(async ({ floatBlocked = [] }) => {
+      const list = m.off ? [...new Set([...floatBlocked, m.site])].sort() : floatBlocked.filter((d) => !offIn([d], m.site));
+      await browser.storage.local.set({ floatBlocked: list });
+      await floatSync();
+      if (m.tabId != null) await browser.tabs.reload(m.tabId).catch(() => {});
+      return list;
     });
   }
   if (m.type === 'peek') return native({ action: 'peek', page: m.page || '' });

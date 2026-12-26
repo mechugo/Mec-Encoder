@@ -101,9 +101,6 @@
   "blockedAdd": {
     "message": "添加"
   },
-  "blockedThis": {
-    "message": "添加此网站"
-  },
   "blockedPh": {
     "message": "example.com"
   },
@@ -115,5 +112,11 @@
   },
   "posHint2": {
     "message": "拖动图标可在网站上改变位置。在这里选择会应用到所有网站。"
+  },
+  "siteOff": {
+    "message": "在此网站关闭"
+  },
+  "siteOn": {
+    "message": "在此网站开启"
   }
 }

@@ -101,9 +101,6 @@
   "blockedAdd": {
     "message": "Hinzufügen"
   },
-  "blockedThis": {
-    "message": "Diese Website hinzufügen"
-  },
   "blockedPh": {
     "message": "beispiel.de"
   },
@@ -115,5 +112,11 @@
   },
   "posHint2": {
     "message": "Zieh das Symbol, um es auf einer Website zu verschieben. Die Auswahl hier gilt für alle Websites."
+  },
+  "siteOff": {
+    "message": "Auf dieser Website ausschalten"
+  },
+  "siteOn": {
+    "message": "Auf dieser Website einschalten"
   }
 }

@@ -77,6 +77,8 @@ responda em português, direto, sem jargão.
     `<all_urls>` e registra o script com `scripting.registerContentScripts`. Ícone redondo, arrastável (posição
     salva por site), posição padrão em 6 lugares (escolher uma apaga as arrastadas) e lista "Sites sem o botão".
     No X ele manda o link do post. O Hugo preferiu esse botão ao da fileira do curtir do X (removido).
+  - "Desligar neste site" (embaixo do menu, nas duas abas; só com o botão dos vídeos ligado): põe o site na lista,
+    refaz o registro com `excludeMatches` (o script nem entra na página) e recarrega a aba. Mensagem `site-set` no background.
   - Botão direito num link, vídeo ou página: Mec Encoder › vídeo, só o áudio ou GIF.
 - `link/` (crate `mec-link`, vira `bin\mec-link.exe`): host de native messaging. Escolhe o link, responde à extensão
   e chama `mec-encoder.exe --mec-link {"urls":[...],"kind":"video"}`. Não herda o canal do navegador
@@ -94,7 +96,7 @@ responda em português, direto, sem jargão.
   3. Anexar o `.xpi` ao release do app (`gh release upload vX.Y.Z MecEncoder-Firefox-A.B.C.xpi`) e pôr a versão
      nova **no fim** da lista de `browser/firefox-updates.json` (no main). O Firefox atualiza sozinho por esse arquivo
      (`update_url` no manifest; **nunca mudar esse endereço**, senão quem já instalou para de receber).
-     Mudou uma única vez, na 1.4.3, pela troca de conta: quem tem até a 1.4.2 precisa instalar de novo à mão.
+     Mudou uma única vez, na 1.4.4, pela troca de conta: quem tem até a 1.4.1 precisa instalar de novo à mão.
   4. Em **todo** release do app, anexar também o `.xpi` mais novo com o nome fixo `MecEncoder-Firefox.xpi`
      (reserva do botão "Instalar extensão" se o GitHub não responder o `firefox-updates.json`).
 - Botão "Instalar extensão" (cartão da aba Baixar, Opções e Novidades): `firefox_install` em `main.rs` lê o último

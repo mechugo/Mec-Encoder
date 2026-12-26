@@ -11,7 +11,9 @@
   const MIN_W = 200, MIN_H = 120, PAD = 10, SIZE = 32;
   const site = location.hostname.replace(/^www\./, '');
   const S = { floatCorner: 'top-right', floatBlocked: [], floatPos: {} };
-  const blocked = () => S.floatBlocked.some((d) => site === d || site.endsWith(`.${d}`));
+  let topOff = window !== window.top;   // num quadro, espera saber se a página em volta está desligada
+  const blocked = () => topOff || S.floatBlocked.some((d) => site === d || site.endsWith(`.${d}`));
+  const askTop = () => { if (window !== window.top) browser.runtime.sendMessage({ type: 'float-top' }).then((r) => { topOff = !!r; if (topOff) hide(); }, () => {}); };
 
   const host = document.createElement('mec-encoder-float');
   host.style.cssText = 'all:initial;position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647';
@@ -174,10 +176,12 @@
 
   // ---------- opções (aba Avançado) ----------
   browser.storage.local.get(S).then((v) => Object.assign(S, v));
+  askTop();
   browser.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;
     Object.keys(S).forEach((k) => { if (ch[k]) S[k] = ch[k].newValue !== undefined ? ch[k].newValue : S[k]; });
     if (ch.floatPos && ch.floatPos.newValue === undefined) S.floatPos = {};
+    if (ch.floatBlocked) askTop();
     if (blocked()) hide(); else if (video) place();
   });
 })();

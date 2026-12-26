@@ -101,9 +101,6 @@
   "blockedAdd": {
     "message": "추가"
   },
-  "blockedThis": {
-    "message": "이 사이트 추가"
-  },
   "blockedPh": {
     "message": "example.com"
   },
@@ -115,5 +112,11 @@
   },
   "posHint2": {
     "message": "아이콘을 끌어 사이트별로 위치를 바꿀 수 있습니다. 여기서 고르면 모든 사이트에 적용됩니다."
+  },
+  "siteOff": {
+    "message": "이 사이트에서 끄기"
+  },
+  "siteOn": {
+    "message": "이 사이트에서 켜기"
   }
 }

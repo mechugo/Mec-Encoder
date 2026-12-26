@@ -66,9 +66,7 @@ function renderAdv(on) {
   if (on !== undefined) $('#float').checked = !!on;
   $('#floatOpts').classList.toggle('off', !$('#float').checked);
   $$('.corners button').forEach((b) => b.classList.toggle('on', b.dataset.corner === O.floatCorner));
-  const here = tab && siteOf(tab.url);
-  $('#blkThis').hidden = !here || O.floatBlocked.includes(here);
-  $('#blkThis').textContent = `+ ${t('blockedThis')} (${here})`;
+  renderSite();
   const ul = $('#blkList'); ul.textContent = '';
   if (!O.floatBlocked.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = t('blockedEmpty'); ul.append(li); }
   O.floatBlocked.forEach((d) => {
@@ -104,7 +102,25 @@ $$('.corners button').forEach((b) => b.addEventListener('click', () => save({ fl
 $('#blkAdd').addEventListener('click', () => { addBlocked(cleanSite($('#blkInput').value)); $('#blkInput').value = ''; });
 $('#blkInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#blkAdd').click(); });
 $('#blkInput').placeholder = t('blockedPh');
-$('#blkThis').addEventListener('click', () => addBlocked(siteOf(tab.url)));
+
+// ---------- "Desligar neste site" (embaixo, nas duas abas) ----------
+// Só aparece com o botão em cima dos vídeos ligado: sem ele a extensão não entra em página nenhuma.
+const siteIsOff = (h) => O.floatBlocked.some((d) => h === d || h.endsWith(`.${d}`));
+function renderSite() {
+  const here = tab ? siteOf(tab.url) : ''; const b = $('#siteBtn');
+  b.hidden = !here || !$('#float').checked;
+  if (b.hidden) return;
+  const off = siteIsOff(here);
+  b.classList.toggle('is-off', off);
+  b.querySelector('span').textContent = t(off ? 'siteOn' : 'siteOff');
+  b.querySelector('small').textContent = here; b.title = here;
+}
+$('#siteBtn').addEventListener('click', async () => {
+  const here = siteOf(tab.url);
+  const list = await browser.runtime.sendMessage({ type: 'site-set', site: here, off: !siteIsOff(here), tabId: tab.id });
+  if (list) O.floatBlocked = list;
+  renderAdv();
+});
 
 // ---------- início ----------
 (async () => {

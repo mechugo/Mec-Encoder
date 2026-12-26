@@ -101,9 +101,6 @@
   "blockedAdd": {
     "message": "Adicionar"
   },
-  "blockedThis": {
-    "message": "Adicionar este site"
-  },
   "blockedPh": {
     "message": "exemplo.com"
   },
@@ -115,5 +112,11 @@
   },
   "posHint2": {
     "message": "Arraste o ícone para mudar o lugar dele num site. Escolher aqui vale para todos os sites."
+  },
+  "siteOff": {
+    "message": "Desligar neste site"
+  },
+  "siteOn": {
+    "message": "Ligar neste site"
   }
 }
