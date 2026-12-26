@@ -188,6 +188,8 @@ jobs:
           TAG="v$VERSION"
           NOTES="docs/release-notes/$VERSION.md"
           [ -f "$NOTES" ] || echo "Mec Encoder $VERSION" > "$NOTES"
+          # página da release: "How to install" no topo, sempre, e depois as notas da versão
+          sed "s/{version}/$VERSION/g" docs/release-notes/_install.md > page.md; sed "s/^## Mec Encoder /## What's new in /" "$NOTES" >> page.md; PAGE=page.md
           fail() { echo "::error title=Release::$(tr '\n' ' ' < rel.log | cut -c1-1500)"; exit 1; }
           # Pré-lançamento: notas com <!-- prerelease --> (versão ainda não testada). Não vira "latest",
           # então o app não oferece a atualização sozinho; quem quiser testar baixa pela página.
@@ -196,9 +198,9 @@ jobs:
           # versão de teste (0.3.13-teste.1) nunca vira a versão oferecida pelo app
           case "$VERSION" in *-*) PRE="--prerelease"; LATEST="--latest=false";; esac
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file "$NOTES" $PRE $LATEST > rel.log 2>&1 || fail
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file "$PAGE" $PRE $LATEST > rel.log 2>&1 || fail
           else
-            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Mec Encoder $VERSION" --notes-file "$NOTES" --target "$GITHUB_SHA" $PRE $LATEST > rel.log 2>&1 || fail
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "Mec Encoder $VERSION" --notes-file "$PAGE" --target "$GITHUB_SHA" $PRE $LATEST > rel.log 2>&1 || fail
           fi
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" out/* --clobber > rel.log 2>&1 || fail
           # o .exe solto de builds antigas não é mais usado
