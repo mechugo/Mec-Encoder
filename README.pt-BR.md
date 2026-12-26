@@ -45,7 +45,7 @@ Português, inglês e mais 8 idiomas; temas Estúdio, escuro, claro e OLED.
 
 ## Baixar
 
-Baixe a versão mais recente na página [Releases](https://github.com/hugomec7/Mec-Encoder/releases) (Windows 10/11, 64-bit):
+Baixe a versão mais recente na página [Releases](https://github.com/mechugo/Mec-Encoder/releases) (Windows 10/11, 64-bit):
 
 - `MecEncoder_x.y.z_x64.msi` — instalador
 - `MecEncoder_x.y.z_x64_portable.zip` — portátil, é só descompactar e abrir o `Mec Encoder.exe`

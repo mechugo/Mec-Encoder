@@ -16,6 +16,8 @@ responda em português, direto, sem jargão.
 
 ## Branches e publicação
 
+- Repositório: `mechugo/Mec-Encoder` (conta nova desde 26/12/2026; a `hugomec7` foi suspensa e ficou como remoto `antigo`).
+  Privado e com o Actions desligado até o Hugo pedir para publicar. Sem ficar público, o aviso de atualização não funciona.
 - Trabalhe na branch `player`. O `main` só recebe por fast-forward: `git push origin player:main`.
   Antes, confira com `git merge-base --is-ancestor origin/main HEAD`.
 - **Só publique (push para o main) quando o Hugo pedir** ("publicar", "publica").
@@ -37,7 +39,7 @@ responda em português, direto, sem jargão.
 
 ## Compilar e testar
 
-- O CI (`.github/workflows/build.yml`) é a referência de como montar tudo no Windows: FFmpeg BtbN 8.0 GPL shared,
+- O CI (`.github/workflows/build.yml`) é a referência de como montar tudo no Windows: FFmpeg BtbN 9.1 GPL shared,
   mecview com MinGW, `cargo build -p mec-cli`, `npx @tauri-apps/cli@2 build`.
 - Testes do motor: `cargo test -p mec-core --features serde` (precisa de ffmpeg no PATH) e `cargo test -p mec-cli`.
 - Para testar a interface sem o app, abra `app/ui/index.html?lang=pt&theme=studio` num navegador. Sem o Tauri,
@@ -92,6 +94,7 @@ responda em português, direto, sem jargão.
   3. Anexar o `.xpi` ao release do app (`gh release upload vX.Y.Z MecEncoder-Firefox-A.B.C.xpi`) e pôr a versão
      nova **no fim** da lista de `browser/firefox-updates.json` (no main). O Firefox atualiza sozinho por esse arquivo
      (`update_url` no manifest; **nunca mudar esse endereço**, senão quem já instalou para de receber).
+     Mudou uma única vez, na 1.4.3, pela troca de conta: quem tem até a 1.4.2 precisa instalar de novo à mão.
   4. Em **todo** release do app, anexar também o `.xpi` mais novo com o nome fixo `MecEncoder-Firefox.xpi`
      (reserva do botão "Instalar extensão" se o GitHub não responder o `firefox-updates.json`).
 - Botão "Instalar extensão" (cartão da aba Baixar, Opções e Novidades): `firefox_install` em `main.rs` lê o último

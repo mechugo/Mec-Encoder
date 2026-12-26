@@ -15,7 +15,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
 
-pub const LATEST_URL: &str = "https://github.com/hugomec7/Mec-Encoder/releases/latest/download/latest.json";
+pub const LATEST_URL: &str = "https://github.com/mechugo/Mec-Encoder/releases/latest/download/latest.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Asset {

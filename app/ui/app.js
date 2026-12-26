@@ -138,7 +138,7 @@
     saveSettings(); applyTheme(true);
   }
   $('#bAppMenu').dataset.menu = '1';
-  const REPO_URL = 'https://github.com/hugomec7/Mec-Encoder';
+  const REPO_URL = 'https://github.com/mechugo/Mec-Encoder';
   function themeMenu(at) {
     openMenu(at, [['system', L.system], ['light', L.light], ['dark', L.dark], ['oled', L.oled], ['studio', L.studio]]
       .map(([v, t]) => ({ label: t, value: v, sel: S.set.theme === v, icon: ICONS.theme })), (v) => setTheme(v));

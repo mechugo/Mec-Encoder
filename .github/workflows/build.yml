@@ -60,9 +60,9 @@ jobs:
         run: |
           set -e
           mkdir -p ff app/bin
-          # versão estável fixa (8.0); se o nome mudar, cai para 7.1 e por último para a master
-          gh release download latest -R BtbN/FFmpeg-Builds -p "*n8.0-latest-win64-gpl-shared-8.0.zip" -D ff \
-            || gh release download latest -R BtbN/FFmpeg-Builds -p "*n7.1-latest-win64-gpl-shared-7.1.zip" -D ff \
+          # versão estável fixa (9.1, a mesma dos testes no PC); se o nome mudar, cai para 8.1 e por último para a master
+          gh release download latest -R BtbN/FFmpeg-Builds -p "*n9.1-latest-win64-gpl-shared-9.1.zip" -D ff \
+            || gh release download latest -R BtbN/FFmpeg-Builds -p "*n8.1-latest-win64-gpl-shared-8.1.zip" -D ff \
             || gh release download latest -R BtbN/FFmpeg-Builds -p "*master-latest-win64-gpl-shared.zip" -D ff
           ls ff
           cd ff && 7z x -y *.zip > /dev/null && cd ..

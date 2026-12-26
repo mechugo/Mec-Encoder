@@ -1097,7 +1097,7 @@ fn open_data_dir(app: AppHandle) -> Result<(), String> {
 /// Abre a página do app no navegador (só endereços do GitHub do projeto).
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://github.com/hugomec7/Mec-Encoder") { return Err("blocked".into()); }
+    if !url.starts_with("https://github.com/mechugo/Mec-Encoder") { return Err("blocked".into()); }
     std::process::Command::new("explorer.exe").arg(url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
@@ -1223,8 +1223,8 @@ fn firefox_exe() -> Option<PathBuf> {
 }
 
 /// Link do .xpi assinado mais novo: o mesmo arquivo que o Firefox usa para atualizar a extensão.
-const FIREFOX_UPDATES: &str = "https://raw.githubusercontent.com/hugomec7/Mec-Encoder/main/browser/firefox-updates.json";
-const FIREFOX_XPI_FALLBACK: &str = "https://github.com/hugomec7/Mec-Encoder/releases/latest/download/MecEncoder-Firefox.xpi";
+const FIREFOX_UPDATES: &str = "https://raw.githubusercontent.com/mechugo/Mec-Encoder/main/browser/firefox-updates.json";
+const FIREFOX_XPI_FALLBACK: &str = "https://github.com/mechugo/Mec-Encoder/releases/latest/download/MecEncoder-Firefox.xpi";
 fn firefox_xpi_url() -> String {
     ureq::get(FIREFOX_UPDATES).timeout(Duration::from_secs(10)).call().ok()
         .and_then(|r| r.into_string().ok())
@@ -1253,6 +1253,9 @@ const FIREFOX_EXT_ID: &str = "mec-encoder@hugomec";
 /// Os IDs dados pelas lojas (Edge Add-ons) o app descobre sozinho: chromium_store_ids().
 const CHROMIUM_EXT_IDS: &[&str] = &["hkgjmkcabdbihmggfambgeacdhaemkpk"];
 
+/// Página do projeto escrita no manifest da extensão. A antiga continua valendo: quem instalou até a 1.4.2 tem ela.
+const EXT_HOMEPAGES: &[&str] = &["github.com/mechugo/Mec-Encoder", "github.com/hugomec7/Mec-Encoder"];
+
 /// IDs da extensão do Mec Encoder instalada pela loja no Edge, Chrome ou Brave: procura em
 /// <User Data>\<perfil>\Extensions\<ID>\<versão>\manifest.json a que aponta para o GitHub do Mec Encoder
 /// e pede native messaging. Assim o app conhece o ID da loja sem precisar de versão nova.
@@ -1269,7 +1272,7 @@ fn chromium_store_ids() -> Vec<String> {
                 let ours = rd(ext.path()).any(|ver| {
                     std::fs::read_to_string(ver.path().join("manifest.json")).ok()
                         .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
-                        .map_or(false, |m| m["homepage_url"].as_str().map_or(false, |u| u.contains("github.com/hugomec7/Mec-Encoder"))
+                        .map_or(false, |m| m["homepage_url"].as_str().map_or(false, |u| EXT_HOMEPAGES.iter().any(|h| u.contains(h)))
                             && m["permissions"].as_array().map_or(false, |a| a.iter().any(|x| x == "nativeMessaging")))
                 });
                 if ours { ids.push(id); }
@@ -1520,10 +1523,13 @@ mod browser_tests {
             std::fs::write(d.join("manifest.json"), manifest).unwrap();
         };
         ext("abcdefghijklmnopabcdefghijklmnop", r#"{"homepage_url":"https://github.com/hugomec7/Mec-Encoder","permissions":["nativeMessaging"]}"#);
+        ext("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", r#"{"homepage_url":"https://github.com/mechugo/Mec-Encoder","permissions":["nativeMessaging"]}"#);
         ext("pppppppppppppppppppppppppppppppp", r#"{"homepage_url":"https://example.com","permissions":["nativeMessaging"]}"#);
         ext("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", r#"{"homepage_url":"https://github.com/hugomec7/Mec-Encoder","permissions":["storage"]}"#);
         std::env::set_var("LOCALAPPDATA", &root);
-        assert_eq!(chromium_store_ids(), vec!["abcdefghijklmnopabcdefghijklmnop".to_string()]);
+        let mut ids = chromium_store_ids();
+        ids.sort();
+        assert_eq!(ids, vec!["abcdefghijklmnopabcdefghijklmnop".to_string(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string()]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }
