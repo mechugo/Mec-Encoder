@@ -19,6 +19,7 @@ responda em português, direto, sem jargão.
 - Repositório: `mechugo/Mec-Encoder` (conta nova desde 26/12/2026; a `hugomec7` foi suspensa e ficou como remoto `antigo`).
   Público. **Tudo no GitHub em inglês** (descrição, README, notas, CHANGELOG, telas): o app é universal. Telas sem nome de cliente.
   Push no main com mudança fora do README/`docs/screenshots` refaz a release: se for só texto, use `[skip ci]` no commit.
+- **Commits sem crédito ao Claude:** nada de `Co-Authored-By` nem "Generated with Claude Code" (o Hugo pediu para sair dos contribuidores).
 - Trabalhe na branch `player`. O `main` só recebe por fast-forward: `git push origin player:main`.
   Antes, confira com `git merge-base --is-ancestor origin/main HEAD`.
 - **Só publique (push para o main) quando o Hugo pedir** ("publicar", "publica").
